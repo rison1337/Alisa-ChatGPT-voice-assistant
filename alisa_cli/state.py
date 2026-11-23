@@ -32,12 +32,12 @@ def defaults(mode):
     if mode not in MODES:raise ValueError('Выберите native или bridge')
     return {'version':1,'mode':mode,'host':'','user':'root','port':2222,'identity':None,
         'autostart':False,'led':'rainbow','led_scope':'speaking','listen_led':False,'disable_stun':False,'display':'eyes','phrases':dict(DEFAULT_PHRASES),'installed':False,
-        'vpn':{'enabled':False,'autostart':False,'required':False}}
+        'idle_timeout_seconds':0,'vpn':{'enabled':False,'autostart':False,'required':False}}
 
 def load(mode):
     p=HOME/mode/'config.json'
     if not p.exists():return defaults(mode)
-    value=json.loads(p.read_text(encoding='utf-8'));value.setdefault('listen_led',False);value.setdefault('led_scope','speaking');validate(value);return value
+    value=json.loads(p.read_text(encoding='utf-8'));value.setdefault('listen_led',False);value.setdefault('led_scope','speaking');value.setdefault('idle_timeout_seconds',0);validate(value);return value
 
 def save(value):
     validate(value);write_private(HOME/value['mode']/'config.json',value)
@@ -65,6 +65,9 @@ def validate(value):
     if value.get('port') is not None and (not isinstance(value['port'],int) or not 1<=value['port']<=65535):raise ValueError('Некорректный SSH-порт')
     if value.get('user') and not re.fullmatch('[a-zA-Z0-9_-]+',value['user']):raise ValueError('Некорректный SSH-пользователь')
     if value.get('led') not in STYLES:raise ValueError('Неизвестный цвет/анимация')
+    timeout=value.get('idle_timeout_seconds',0)
+    if type(timeout) is not int or (timeout!=0 and not 10<=timeout<=3600):
+        raise ValueError('Автозавершение: 0 (выключено) или целое число от 10 до 3600 секунд')
     if value.get('led_scope','speaking') not in LED_SCOPES:raise ValueError('Неизвестный режим подсветки')
     if not isinstance(value.get('listen_led',False),bool):raise ValueError('Подсветка в паузах должна быть включена или выключена')
     if not isinstance(value.get('disable_stun',False),bool):raise ValueError('Отключение STUN должно быть включено или выключено')

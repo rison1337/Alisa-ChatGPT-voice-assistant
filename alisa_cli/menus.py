@@ -28,6 +28,8 @@ def entries(mode,page,config=None):
         if supports_lighting(config.get('model')):values.append(('Подсветка','@lighting' if mode=='native' else ('settings','led')))
         if mode=='native':
             if config.get('model') in ('bergamot','cucumber'):values.append(('Дисплей GPT',('settings','display')))
+            from .idle_timeout import label
+            values.append(('Автозавершение: '+label(config),('settings','idle-timeout')))
             values.append(('Голос GPT',('voice',None)))
             values.append(('STUN: '+('отключён' if config.get('disable_stun',False) else 'включён'),('settings','stun')))
         values+=auto_entries(mode,config)
@@ -135,6 +137,9 @@ def run(mode,execute,start_page='main'):
         if choice in (('settings','midi-fire-on'),('settings','midi-fire-off')):
             return ui.FocusContent('Красно-оранжевое пламя вместо радуги на кольце и логотипе Миди. Остальные выбранные цвета сохраняются. По умолчанию выключено.')
         if choice==('settings','stun'):return ui.FocusContent('STUN: '+('отключён' if configuration.get('disable_stun',False) else 'включён')+'\n\nСтандартный режим — STUN включён. При ice_gather_timeout можно попробовать отключить его. Результат зависит от сети. Изменение применяется после перезапуска GPT.')
+        if choice==('settings','idle-timeout'):
+            from .idle_timeout import label
+            return ui.FocusContent('Автозавершение: '+label(configuration)+'\n\nЗакрывает голосовой сеанс после ожидания в режиме прослушивания. Ответ GPT сбрасывает отсчёт. Чат сохраняется, управление возвращается Алисе. По умолчанию выключено; при включении предлагается 120 секунд. Изменение применяется без перезапуска разговора в течение секунды.')
         if choice==('settings','phrases'):return ui.FocusContent(phrase_summary())
         if choice=='@lighting' or choice==('settings','led-scope'):return ui.FocusContent('Подсветка: '+led_name()+'\n'+LED_SCOPE_NAMES[configuration.get('led_scope','speaking')]+'\n\nПо умолчанию выбранный эффект включён только во время ответа GPT. Можно также включить его во время прослушивания и ожидания ответа, пока чат открыт. При выключенном микрофоне приоритет остаётся у штатной индикации.')
         if choice==('settings','led'):return ui.FocusContent('Подсветка: '+led_name())

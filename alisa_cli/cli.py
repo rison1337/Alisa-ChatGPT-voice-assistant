@@ -32,6 +32,7 @@ def installation_help():
       '6. Подтвердите установку: файлы будут скопированы и проверены.',
       '7. Мастер запустит выбранный режим и предложит вход в ChatGPT и тест голоса.',
       '', 'После установки пункт «GPT — запустить / остановить» управляет режимом. При запуске настроенный VLESS включается вместе с ним.',
+      'Автозавершение настраивается после установки: Настройки → Автозавершение или alisa native settings idle-timeout. По умолчанию выключено; при включении предлагается 120 секунд.',
       '«Установка и обслуживание → Удалить программу» возвращает штатную Алису и сохраняет SSH, вход и чаты.']:
         ui.note(line)
 
@@ -88,11 +89,17 @@ def settings(config,apply=True,fields=('phrases','led')):
     else:ui.note('Настройки выбраны.','green')
 
 def save_preferences(config,previous):
-    fields={'phrases':None,'led':None,'listen_led':False,'led_scope':'speaking','display':'eyes','midi_eyes':False,'midi_matrix':False,'midi_fire':False}
+    fields={'phrases':None,'led':None,'listen_led':False,'led_scope':'speaking','display':'eyes','midi_eyes':False,'midi_matrix':False,'midi_fire':False,'idle_timeout_seconds':0}
     if all(config.get(key,default)==previous.get(key,default) for key,default in fields.items()):
         ui.note('Настройки не изменились.');return
     runtime.update_preferences(config,previous)
-    save(config);ui.note('Настройки сохранены.','green')
+    try:save(config)
+    except BaseException:
+        if config.get('idle_timeout_seconds',0)!=previous.get('idle_timeout_seconds',0):
+            import contextlib
+            with contextlib.suppress(Exception):runtime.update_preferences(previous,config)
+        raise
+    ui.note('Настройки сохранены.','green')
     if any(config.get(key,default)!=previous.get(key,default) for key,default in [('display','eyes'),('midi_eyes',False),('midi_matrix',False)]):
         ui.note('Режим дисплея применится со следующего разговора GPT.')
 
@@ -412,6 +419,15 @@ def _main(argv=None):
                 if yes('Удалить программу выбранного режима?',False):show(uninstall.remove(config,value))
                 else:ui.note('Удаление отменено.')
         elif action=='settings':
+            if args.operation=='idle-timeout':
+                if mode!='native':raise ValueError('Автозавершение настраивается для нативного режима')
+                from . import idle_timeout
+                chosen=idle_timeout.choose(config)
+                previous=copy.deepcopy(config);config['idle_timeout_seconds']=chosen
+                try:save_preferences(config,previous)
+                except BaseException:
+                    config.clear();config.update(previous);raise
+                return 0
             if args.operation=='led-scope' or args.led_scope:
                 if mode!='native':raise ValueError('Режим подсветки настраивается для нативного режима')
                 if not supports_lighting(config.get('model')):raise ValueError(LIGHTING_UNAVAILABLE)
