@@ -3,7 +3,7 @@ from pathlib import Path
 from .state import ROOT,HOME,save,write_private,uses_openai
 from .ssh import Station
 from .doctor import require
-from .runtime import NATIVE,TOOLS,status,stop,start,apply_settings
+from .runtime import NATIVE,TOOLS,status,stop,start,apply_settings,native_profile_matches
 from . import ui
 
 def native_paths():
@@ -33,7 +33,7 @@ def native_files(station,model=None):
     for name in ['vpn.sh','boot.sh','native-call.sh']:files[TOOLS+'/'+name]=(ROOT/'station'/name).read_bytes()
     return files
 
-def install(config,activate=True,dry_run=False):
+def install(config,activate=True,dry_run=False,*,start_runtime=None):
     with ui.activity('Проверяю колонку и компоненты'):preflight=require(config)
     if not dry_run:
         from .firmware import apply_model
@@ -94,18 +94,18 @@ def install(config,activate=True,dry_run=False):
                     saved[remote]=data.stdout if data.returncode==0 else None
                     if data.returncode==0:write_private(backup/hashlib.sha256(remote.encode()).hexdigest(),data.stdout)
         elif ui.interactive():ui.note('Все '+str(len(files))+' файлов клиента уже актуальны — копирование и перезапуск пропущены.','green')
-        switch_provider = was_running and old_status.get('provider','chatgpt') != config.get('native_provider','chatgpt')
-        restart = was_running and (changed or switch_provider)
-        prior_env = None
-        if switch_provider:
-            from .realtime import BUSY
-            if old_status.get('phase') in BUSY:
-                raise RuntimeError('Сначала закройте голосовой чат.')
-        if switch_provider or uses_openai(config):
-            prior_env = s.run('cat '+NATIVE+'/runtime.env',check=False)
-        if restart:
-            with ui.activity('Останавливаю клиент для обновления'):stop(config)
+        profile_changed = was_running and not native_profile_matches(config,old_status)
+        restart = was_running and (bool(changed) or profile_changed)
+        from .realtime import BUSY, check_client
+        if profile_changed and old_status.get('phase') in BUSY:
+            raise RuntimeError('Сначала закройте голосовой чат.')
+        prior_env = s.run('cat '+NATIVE+'/runtime.env',check=False)
+        from .devices import bundle
+        candidate = {**config, 'native_bundle':bundle(), 'installed':True}
+        starting = False
         try:
+            if restart:
+                with ui.activity('Останавливаю клиент для обновления'):stop(config)
             if changed:
                 with ui.activity('Копирую изменённые файлы') as progress:
                     for index,(remote,data) in enumerate(changed.items(),1):
@@ -119,21 +119,28 @@ def install(config,activate=True,dry_run=False):
                     native_action(config,'led',config['led'])
                 info=json.loads(s.text(NATIVE+'/bin/alisa-standalone info'))
                 if info.get('audio_pipeline_revision')!=5:raise RuntimeError('Версия клиента после установки не совпала')
-                if uses_openai(config) and info.get('openai_realtime_revision')!=1:
-                    raise RuntimeError('В установленном комплекте нет клиента OpenAI Realtime.')
+                if uses_openai(config):check_client(info)
+            if activate:
+                starting = not was_running or restart
+                with ui.activity('Запускаю выбранный режим'):
+                    active = (start_runtime or start)(candidate)
+            save(candidate)
         except BaseException:
-            for remote,data in saved.items():
-                if data is None:s.run('rm -f '+shlex.quote(remote),check=False)
-                else:s.put(remote,data,0o700 if remote.endswith(('.sh','.so')) or '/bin/' in remote else 0o600)
-            if prior_env is not None:
+            try:
+                if starting:s.run(NATIVE+'/run.sh stop')
+                for remote,data in saved.items():
+                    if data is None:s.run('rm -f '+shlex.quote(remote))
+                    else:s.put(remote,data,0o700 if remote.endswith(('.sh','.so')) or '/bin/' in remote else 0o600)
                 if prior_env.returncode==0:s.put(NATIVE+'/runtime.env',prior_env.stdout)
-                else:s.run('rm -f '+NATIVE+'/runtime.env',check=False)
-            if restart:s.run(NATIVE+'/run.sh start',check=False)
+                else:s.run('rm -f '+NATIVE+'/runtime.env')
+                if restart:s.run(NATIVE+'/run.sh start')
+            except Exception as rollback_error:
+                raise RuntimeError('Не удалось восстановить предыдущие компоненты и настройки на колонке.') from rollback_error
             raise
-    if config['mode']=='native':
-        from .devices import bundle
-        config['native_bundle']=bundle()
-    config['installed']=True;save(config)
+        config.update(candidate)
+        if activate:return active
+    if config['mode']=='bridge':
+        config['installed']=True;save(config)
     result={'mode':config['mode'],'installed':True,'started':bool(config['mode']=='native' and was_running and not restart)}
     if config['mode']=='native':
         result.update(files_updated=len(changed),files_unchanged=len(files)-len(changed))

@@ -76,6 +76,7 @@ class VoiceDaemon {
                 if(!entry.value("account_id",std::string()).empty()&&entry["account_id"]!=account)throw std::runtime_error("chat_account_mismatch");
                 CallOptions options;
                 options.openai = openai;
+                if (openai) options.search_model = realtime_search_model();
                 options.voice=settings.view().value("voice",std::string(openai?"marin":"cove"));
                 if (openai) {
                     const auto file = history_file(id);
@@ -185,6 +186,8 @@ public:
         if (openai) {
             info["provider"] = "openai";
             info["model"] = realtime_model();
+            info["search_model"] = realtime_search_model();
+            info["web_search_enabled"] = !info["search_model"].get<std::string>().empty();
         }
         auto preferences=settings.view();
         for(auto &chat:preferences["chats"]){chat.erase("conversation_id");chat.erase("parent_message_id");chat.erase("voice_session_id");chat.erase("account_id");}

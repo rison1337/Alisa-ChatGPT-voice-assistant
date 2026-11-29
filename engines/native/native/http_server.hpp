@@ -30,17 +30,19 @@ function renderSearch(search){
   if(search?.pending){answer.textContent='Ищу в интернете…';return}
   if(!result)return;
   const chars=[...result.answer];let cursor=0;
-  const sources=[...result.sources].sort((a,b)=>a.end_index-b.end_index);
+  const sources=[...result.sources].sort((a,b)=>(a.end_index??chars.length)-(b.end_index??chars.length));
   for(const source of sources){
     try{
       const url=new URL(source.url);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)continue;
-      const end=Math.min(chars.length,Math.max(cursor,source.end_index));
+      const end=Math.min(chars.length,Math.max(cursor,source.end_index??chars.length));
       const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';
       link.textContent='['+source.title+']';
       answer.append(chars.slice(cursor,end).join(''),' ',link,' ');cursor=end;
     }catch(_){}
   }
   answer.append(chars.slice(cursor).join(''));
+  const feedNames={'oai-weather':'Погодные данные','oai-sports':'Спортивные данные','oai-finance':'Финансовые данные'};
+  for(const name of result.api_sources||[]){if(Object.hasOwn(feedNames,name))answer.append(' · '+feedNames[name])}
 }
 async function pair(){let r=await fetch('/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:byId('pin').value})});if(!r.ok)byId('pairError').textContent='Код не подошёл. Проверьте код и повторите позже.';else{byId('pin').value='';await update()}}
 async function sendCommand(action,extra={}){let r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});byId('error').textContent=r.ok?'':'Не удалось выполнить команду.';await update()}
@@ -53,7 +55,7 @@ let errors={openai_key_missing:'Укажите ключ через alisa native 
 voice_signaling_html_403:'ChatGPT вернул HTTP 403 с HTML до запуска звука. Причина отказа не определена.',
 voice_signaling_browser_challenge_403:'ChatGPT запросил браузерную проверку при подключении Voice (HTTP 403).',
 voice_signaling_upstream_403:'ChatGPT отклонил подключение Voice (HTTP 403 до запуска звука).'};
-byId('error').textContent=s.error?(errors[s.error]||(s.error.startsWith('voice_signaling_')?'ChatGPT не принял подключение. Попробуйте позже.':s.error.startsWith('https_transport_')?'Не удалось связаться с ChatGPT.':'Не удалось открыть разговор. Подробности в диагностике.')):'';byId('memory').textContent='Память клиента: '+(s.rss_kib/1024).toFixed(1)+' МБ';byId('debug').textContent=JSON.stringify(s,null,2)}catch(e){byId('phase').textContent='Нет связи со Станцией'}}update();setInterval(update,3000);</script></html>)HTML";
+byId('error').textContent=s.error?(errors[s.error]||(s.error.startsWith('voice_signaling_')?'ChatGPT не принял подключение. Попробуйте позже.':s.error.startsWith('https_transport_')?'Не удалось связаться с ChatGPT.':'Не удалось открыть разговор. Подробности в диагностике.')):'';byId('memory').textContent='Память клиента: '+(s.rss_kib/1024).toFixed(1)+' МБ';if(s.audio?.web_search)delete s.audio.web_search.last_result;if(s.last_call?.web_search)delete s.last_call.web_search.last_result;byId('debug').textContent=JSON.stringify(s,null,2)}catch(e){byId('phase').textContent='Нет связи со Станцией'}}update();setInterval(update,3000);</script></html>)HTML";
 
 class ControlServer {
     int listener=-1;unsigned short port;json auth;

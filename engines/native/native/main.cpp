@@ -18,7 +18,7 @@ int main(int argc,char **argv){
                 {"audio_engine","Sonic PI"},{"audio_pipeline_revision",4},
 #endif
                 {"live_settings_revision",1},{"ice_stun_toggle_revision",1},{"voice_diagnostics_revision",2},
-                {"audio_probe_revision",1},{"openai_realtime_revision",1},{"openai_web_search_revision",1},{"pointer_bits",sizeof(void *)*8},
+                {"audio_probe_revision",1},{"openai_realtime_revision",1},{"openai_web_search_revision",2},{"pointer_bits",sizeof(void *)*8},
                 {"rss_kib",rss_kib()},{"opus",opus_get_version_string()},
                 {"curl",curl_version_info(CURLVERSION_NOW)->version}}.dump()<<"\n";return 0;
         }
@@ -26,7 +26,9 @@ int main(int argc,char **argv){
             const auto status = realtime_network_status();
             const bool reachable = status == 401 || status == 200 || status == 405;
             std::cout << json{{"openai_http_status", status}, {"reachable", reachable}}.dump() << "\n";
-            return reachable ? 0 : 2;
+            // The VPN watchdog needs proof of transport. The CLI reads the
+            // HTTP status separately to report API rejection.
+            return status > 0 ? 0 : 2;
         }
         if(action=="network-check"||action=="vpn-health"){
             json report={{"country",nullptr},{"voice_verified",false},{"chatgpt_http_status",nullptr}};
@@ -63,7 +65,13 @@ int main(int argc,char **argv){
             std::cout<<json{{"port",18080},{"pairing_code",auth["code"]}}.dump()<<"\n";return 0;
         }
         if(action=="status"){
-            std::cout<<control_request(state,json::object()).dump(2)<<"\n";return 0;
+            auto report = control_request(state, json::object());
+            for (const char *field : {"audio", "last_call"}) {
+                if (report.contains(field) && report[field].is_object() &&
+                    report[field].contains("web_search") && report[field]["web_search"].is_object())
+                    report[field]["web_search"].erase("last_result");
+            }
+            std::cout<<report.dump(2)<<"\n";return 0;
         }
         if(action=="open"||action=="new"||action=="close"||action=="previous"||action=="select"||action=="voice"||action=="check"||action=="led"){
             json request={{"action",action}};
@@ -76,7 +84,10 @@ int main(int argc,char **argv){
         if(action!="probe")throw std::runtime_error("unknown_action");
         CallOptions options;options.probe=true;options.device="null";
         options.openai = uses_openai();
-        if (options.openai) options.voice = "marin";
+        if (options.openai) {
+            options.voice = "marin";
+            options.search_model = realtime_search_model();
+        }
         bool audio_probe=argc==6&&std::string_view(argv[4])=="--audio";
         if(argc>4&&!audio_probe)throw std::runtime_error("invalid_probe_arguments");
         if(argc>3){

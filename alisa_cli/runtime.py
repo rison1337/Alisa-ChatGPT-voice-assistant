@@ -1,5 +1,5 @@
 import json,os,shlex,subprocess,sys,time
-from .state import HOME,ROOT,load,save,write_private,command_file,uses_openai,OPENAI_MODELS
+from .state import HOME,ROOT,load,save,write_private,command_file,uses_openai,OPENAI_MODELS,search_model
 from .ssh import Station,check_result
 from .errors import PublicError
 from .firmware import supports_lighting
@@ -41,6 +41,10 @@ def status(config):
         else:
             check_result(r)
             if not isinstance(result.get('phase'),str):raise PublicError('station_reply_invalid')
+        for field in ('audio','last_call'):
+            stats=result.get(field)
+            search=stats.get('web_search') if isinstance(stats,dict) else None
+            if isinstance(search,dict):search.pop('last_result',None)
         return {'mode':'native',**result}
     if sys.platform!='linux':return {'mode':'bridge','phase':'unsupported','error':'Windows ещё не проверена'}
     r=bridge_command(config,'status')
@@ -62,7 +66,8 @@ def native_environment(config):
     lines=['export ALISA_LED_STYLE='+shlex.quote(style)]
     if uses_openai(config):
         lines += ['export ALISA_VOICE_PROVIDER=openai',
-                  'export ALISA_OPENAI_MODEL='+shlex.quote(config.get('openai_model',OPENAI_MODELS[0]))]
+                  'export ALISA_OPENAI_MODEL='+shlex.quote(config.get('openai_model',OPENAI_MODELS[0])),
+                  'export ALISA_OPENAI_SEARCH_MODEL='+shlex.quote(search_model(config))]
     if config.get('model')=='bergamot':lines.append('export ALISA_MINI3_CLOCK_EYES=1')
     if config.get('model')=='cucumber':
         if config.get('midi_eyes',False):lines.append('export ALISA_MIDI_EYES=1')
@@ -71,6 +76,15 @@ def native_environment(config):
     if config['vpn'].get('enabled',False):
         lines+=['export ALISA_VPN_REQUIRED=1','export ALISA_PROXY_URL=socks5h://127.0.0.1:18081','export ALISA_ICE_BIND_ADDRESS=172.31.254.1','export LD_PRELOAD='+TOOLS+'/mark.so']
     return ('\n'.join(lines)+'\n').encode()
+
+def native_profile_matches(config,current):
+    if current.get('provider','chatgpt')!=config.get('native_provider','chatgpt'):
+        return False
+    if uses_openai(config):
+        return (current.get('model')==config.get('openai_model',OPENAI_MODELS[0]) and
+                current.get('search_model')==search_model(config))
+    return True
+
 
 def listening_preference(config):
     return b'1\n' if supports_lighting(config.get('model')) and config.get('listen_led',False) and config['led']!='off' else b'0\n'
@@ -169,22 +183,21 @@ def start(config,foreground=False):
         if uses_openai(config):
             from .realtime import require_client
             require_client(s)
-            current = status(config)
-            if current.get('agent_connected') and current.get('provider') != 'openai':
-                raise RuntimeError('Сначала остановите текущий нативный клиент или смените сервис через alisa native provider.')
         if config.get('disable_stun',False):
             info=json.loads(s.text(NATIVE+'/bin/alisa-standalone info'))
             if info.get('ice_stun_toggle_revision')!=1:
                 raise RuntimeError('Для отключения STUN нужен пересобранный клиент. Обновите комплект перед запуском.')
         if config['vpn'].get('enabled'):
             if s.run(TOOLS+'/vpn.sh status',check=False).returncode:raise RuntimeError('VLESS выключен. Запустите alisa native vpn start; прямое подключение запрещено.')
+        current = status(config)
+        if current.get('agent_connected') and not native_profile_matches(config,current):
+            raise RuntimeError('Параметры запущенного клиента отличаются. Закройте чат и смените сервис через alisa native provider.')
         apply_settings(config);s.run(NATIVE+'/run.sh start')
         for _ in range(80):
             result=status(config)
             if result.get('agent_connected'):
-                expected = config.get('native_provider','chatgpt')
-                if result.get('provider','chatgpt') != expected:
-                    raise RuntimeError('Запущен другой голосовой сервис. Остановите клиент и запустите выбранный режим.')
+                if not native_profile_matches(config,result):
+                    raise RuntimeError('Параметры запущенного клиента не совпали с выбранным профилем.')
                 return result
             time.sleep(.5)
         raise RuntimeError('Нативный режим не запустился; штатная Алиса должна восстановиться автоматически')

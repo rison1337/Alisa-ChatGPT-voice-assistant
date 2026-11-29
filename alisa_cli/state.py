@@ -14,6 +14,15 @@ LED_SCOPE_NAMES={'speaking':'Только во время ответа','active'
 VOICES=('breeze','cove','ember','fathom','glimmer','juniper','maple','orbit','vale')
 OPENAI_VOICES=('alloy','ash','ballad','coral','echo','sage','shimmer','verse','marin','cedar')
 OPENAI_MODELS=('gpt-realtime-2.1-mini','gpt-realtime-2.1')
+OPENAI_SEARCH_MODEL='gpt-6-luna'
+
+
+def search_model(config):
+    return config.get('openai_search_model',OPENAI_SEARCH_MODEL) if config.get('openai_web_search',True) else ''
+
+
+def openai_model_id(value):
+    return isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',value) is not None
 
 def uses_openai(config):
     return config.get('mode')=='native' and config.get('native_provider')=='openai'
@@ -68,8 +77,12 @@ def validate(value):
     if value.get('mode') not in MODES:raise ValueError('Неизвестный режим')
     if value.get('native_provider','chatgpt') not in ('chatgpt','openai') or value.get('native_provider','chatgpt')=='openai' and value['mode']!='native':
         raise ValueError('Неизвестный голосовой сервис для выбранного режима')
-    if value.get('openai_model',OPENAI_MODELS[0]) not in OPENAI_MODELS:
-        raise ValueError('Неизвестная модель OpenAI Realtime')
+    if not openai_model_id(value.get('openai_model',OPENAI_MODELS[0])):
+        raise ValueError('Некорректный ID модели OpenAI Realtime')
+    if not openai_model_id(value.get('openai_search_model',OPENAI_SEARCH_MODEL)):
+        raise ValueError('Некорректный ID модели веб-поиска OpenAI')
+    if type(value.get('openai_web_search',True)) is not bool:
+        raise ValueError('Веб-поиск OpenAI должен быть включён или выключен')
     host=value.get('host','')
     if not isinstance(host,str) or not host or host.startswith('-') or re.search(r'\s|[\x00-\x1f]',host):raise ValueError('Некорректный SSH-адрес')
     if value.get('port') is not None and (not isinstance(value['port'],int) or not 1<=value['port']<=65535):raise ValueError('Некорректный SSH-порт')

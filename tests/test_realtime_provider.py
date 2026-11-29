@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import Mock, patch
 
 from alisa_cli import accounts, realtime, runtime, state
@@ -20,6 +21,7 @@ class RealtimeProviderTests(unittest.TestCase):
         env = runtime.native_environment(config)
         self.assertIn(b'ALISA_VOICE_PROVIDER=openai', env)
         self.assertIn(b'ALISA_OPENAI_MODEL=gpt-realtime-2.1', env)
+        self.assertIn(b'ALISA_OPENAI_SEARCH_MODEL=gpt-6-luna', env)
         self.assertIn(b'ALISA_VPN_REQUIRED=1', env)
         self.assertIn(b'ALISA_PROXY_URL=socks5h://127.0.0.1:18081', env)
         self.assertNotIn(b'KEY', env)
@@ -28,18 +30,53 @@ class RealtimeProviderTests(unittest.TestCase):
 
     def test_switch_recovers_idle_legacy_client_if_new_mode_cannot_start(self):
         config = configuration('chatgpt')
-        with patch.object(realtime, 'Station'), patch.object(realtime, 'require_client'), \
+        with patch.object(realtime, 'Station') as station, patch.object(realtime, 'require_client'), \
              patch.object(runtime, 'status', return_value={'phase': 'idle', 'agent_connected': True}), \
              patch.object(runtime, 'stop') as stop, \
-             patch.object(runtime, 'start', side_effect=[RuntimeError('new mode failed'), None]) as start, \
+             patch.object(runtime, 'start', side_effect=RuntimeError('new mode failed')) as start, \
              patch.object(realtime, 'save') as save:
+            station.return_value.run.return_value = CompletedProcess([], 0, b'original environment', b'')
             with self.assertRaisesRegex(RuntimeError, 'new mode failed'):
                 realtime.configure(config, 'openai')
         self.assertEqual(config['native_provider'], 'chatgpt')
-        self.assertEqual([entry.args[0]['native_provider'] for entry in start.call_args_list],
-                         ['openai', 'chatgpt'])
+        self.assertEqual(start.call_args.args[0]['native_provider'], 'openai')
+        station.return_value.put.assert_called_once_with(runtime.NATIVE+'/runtime.env', b'original environment')
+        station.return_value.run.assert_called_with(runtime.NATIVE+'/run.sh start')
         self.assertEqual(stop.call_count, 2)
         save.assert_not_called()
+
+    def test_search_can_be_disabled_and_reenabled_with_saved_model(self):
+        config = configuration()
+        config['installed'] = False
+        with patch.object(realtime, 'save'):
+            realtime.configure(config, 'openai', 'gpt-realtime-2.1-2026-01-01',
+                               search_model='gpt-5.4-mini', web_search=False)
+            self.assertIn(b"ALISA_OPENAI_SEARCH_MODEL=''\n", runtime.native_environment(config))
+            realtime.configure(config, 'openai', web_search=True)
+        self.assertIn(b'ALISA_OPENAI_SEARCH_MODEL=gpt-5.4-mini\n', runtime.native_environment(config))
+        self.assertEqual(config['openai_model'], 'gpt-realtime-2.1-2026-01-01')
+        with self.assertRaisesRegex(ValueError, 'только для OpenAI'):
+            realtime.configure(config, 'chatgpt', web_search=False)
+
+    def test_existing_legacy_start_cannot_replace_live_api_boot_profile(self):
+        with patch.object(runtime, 'Station') as station, \
+             patch.object(runtime, 'status', return_value={'phase': 'idle', 'agent_connected': True,
+                                                           'provider': 'openai'}), \
+             patch.object(runtime, 'apply_settings') as apply:
+            station.return_value.text.return_value = ''
+            with self.assertRaisesRegex(RuntimeError, 'Параметры запущенного клиента'):
+                runtime.start(configuration('chatgpt'))
+        apply.assert_not_called()
+        station.return_value.run.assert_not_called()
+
+    def test_previous_client_cannot_accept_web_search_settings(self):
+        with self.assertRaisesRegex(RuntimeError, 'обновите компоненты'):
+            realtime.check_client({'openai_realtime_revision': 1, 'openai_web_search_revision': 1})
+        cfg = configuration(openai_web_search=False)
+        reported = {'provider': 'openai', 'model': state.OPENAI_MODELS[0]}
+        self.assertFalse(runtime.native_profile_matches(cfg, reported))
+        reported['search_model'] = ''
+        self.assertTrue(runtime.native_profile_matches(cfg, reported))
 
     def test_active_conversation_prevents_provider_switch(self):
         config = configuration()

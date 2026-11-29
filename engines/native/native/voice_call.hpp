@@ -33,6 +33,7 @@ struct CallOptions {
     std::string synthetic_text="Проверка экспериментального клиента. Ответь одним словом: готово.";
     std::string expected_reply="готов";
     std::vector<int16_t> probe_pcm;
+    std::string search_model;
     bool probe=false, openai=false;
     json history=json::array();
 #ifdef ALISA_TRANSPORT_STUDY
@@ -205,15 +206,19 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
             const auto id = result.value("id", std::string());
             if (realtime_response == id) {
                 realtime_response.clear();
-                web_search.enqueue(result, realtime_response_turn);
+                if (!options.search_model.empty()) web_search.enqueue(result, realtime_response_turn);
             }
             const auto status = result.value("status", std::string());
             if (status != "completed") realtime_history.cleared(id);
             if (status == "failed") server_state.error = "openai_response_failed";
         } else if (kind == "error") {
-            const auto code = event.at("error").value("code", std::string());
-            // A manual cancel can race the final response event.
-            if (code != "response_cancel_not_active")
+            const auto &detail = event.at("error");
+            const auto code = detail.value("code", std::string());
+            const auto source = detail.value("event_id", std::string());
+            const bool followup_raced = source.rfind("web-search-", 0) == 0 &&
+                                        code == "conversation_already_has_active_response";
+            // A manual cancel or web-search follow-up can race server VAD.
+            if (code != "response_cancel_not_active" && !followup_raced)
                 server_state.error = code == "rate_limit_exceeded" ? "openai_rate_limit" : "openai_session_error";
         }
         if (!server_state.error.empty()) {
@@ -379,6 +384,22 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
             self->time_first(self->channel_open_ms);self->channel_open=true;self->changed.notify_all();
         }});
         dc->onMessage(nullptr,[weak](std::string raw){if(auto self=weak.lock())self->data_message(raw);});
+        if (options.openai) {
+            auto channel_lost = [weak] {
+                if (auto self = weak.lock()) {
+                    self->channel_open = false;
+                    if (!self->stop_requested && !stopping) {
+                        std::lock_guard<std::mutex> lock(self->mutex);
+                        if (self->server_state.error.empty())
+                            self->server_state.error = "openai_channel_closed";
+                        self->failed = true;
+                        self->changed.notify_all();
+                    }
+                }
+            };
+            dc->onClosed(channel_lost);
+            dc->onError([channel_lost](const std::string &) { channel_lost(); });
+        }
         pc->setLocalDescription();
     }
 public:
@@ -471,7 +492,7 @@ public:
             result["probe_pcm_frames_expected"]=(options.probe_pcm.size()+319)/320;
             if(!options.probe_pcm.empty())result["probe_answer_blocks"]=probe_answer_blocks.load();
         }
-        if (options.openai) result["web_search"] = web_search.status();
+        if (!options.search_model.empty()) result["web_search"] = web_search.status();
         result["connection"]={{"ice_state",ice_name(ice_state.load())},{"peer_state",peer_name(peer_state.load())},
             {"gathered",gathered.load()},{"data_channel_open",channel_open.load()}};
         if(options.probe)result["rtp_timing"]=playout.timing();
@@ -510,7 +531,8 @@ public:
         std::string answer;
         if (options.openai) {
             const auto session = create_realtime_session(
-                realtime_model(), options.voice, !options.probe || !options.probe_pcm.empty());
+                realtime_model(), options.voice, !options.probe || !options.probe_pcm.empty(),
+                !options.search_model.empty());
             answer = exchange_realtime_sdp(auth, std::string(*pc->localDescription()), session, &stop_requested);
         } else {
             std::string sid=options.voice_session_id.empty()?random_id():options.voice_session_id;
@@ -585,8 +607,8 @@ public:
         auto last_speech=Clock::time_point::min(),mute_check=Clock::time_point::min();float gain=1.995262f;unsigned int silence=0;
         bool microphone_allowed=false;
         while(!stop_requested&&!stopping&&!failed){
-            if (options.openai && dc->isOpen()) {
-                web_search.poll(auth, [this](const json &event) {
+            if (!options.search_model.empty() && dc->isOpen()) {
+                web_search.poll(auth, options.search_model, [this](const json &event) {
                     if (!stop_requested && dc->isOpen()) dc->send(event.dump());
                 });
             }

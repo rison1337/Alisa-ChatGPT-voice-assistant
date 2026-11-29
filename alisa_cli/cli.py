@@ -1,5 +1,5 @@
 import argparse,copy,json,subprocess,sys,time
-from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,VOICES,OPENAI_VOICES,OPENAI_MODELS,load,save,validate,uses_openai
+from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,VOICES,OPENAI_VOICES,OPENAI_MODELS,OPENAI_SEARCH_MODEL,load,save,validate,uses_openai
 from . import doctor,network,runtime,autostart,accounts,vpn,realtime
 from . import ui,ssh_setup,dependencies
 from . import __version__,updates
@@ -209,6 +209,7 @@ def friendly(error):
        'openai_http_404':'Модель OpenAI Realtime недоступна для этого проекта.',
        'openai_http_429':'OpenAI API отклонил запрос из-за лимита или отсутствия API-кредитов.',
        'openai_rate_limit':'Сработал лимит OpenAI Realtime.',
+       'openai_channel_closed':'Оборвался управляющий канал OpenAI Realtime.',
        'openai_transport_failed':'Нет связи с OpenAI API. Проверьте подключение колонки.',
        'openai_history_write_failed':'Не удалось сохранить контекст OpenAI Realtime на колонке.',
        'voice_server_error':'ChatGPT завершил голосовой сеанс с server_error. Возвращена Алиса.',
@@ -252,10 +253,11 @@ def installation_options(config,network_result):
         settings(config,apply=False,fields=('display',))
     return {'use_vpn':use_vpn,'source':source,'selection':selection,'vpn_autostart':vpn_auto}
 
-def wizard(config):
+def wizard(config, voice_profile=None):
     updating=config.get('installed',False)
-    if config['mode']=='native' and not updating and 'native_provider' not in config and ui.interactive():
-        config['native_provider']=ui.select('Голосовой сервис',realtime.PROVIDERS,default='chatgpt')
+    voice_profile = dict(voice_profile or {})
+    if config['mode']=='native' and not updating and 'native_provider' not in config and 'native_provider' not in voice_profile and ui.interactive():
+        voice_profile['native_provider']=ui.select('Голосовой сервис',realtime.PROVIDERS,default='chatgpt')
     ui.note(NAMES[config['mode']],'cyan');ui.note('Нужна Лайт 1, Лайт 2, Мини 2, Мини 3, Станция 2 или экспериментальная Миди с готовыми root и SSH. Мост — Лайт 2 и Мини 2.')
     if updating:ui.note('Уже установлено. Мастер обновит программу и настройки; вход ChatGPT и чаты сохранятся.','cyan')
     ui.note('Мастер сам выполнит проверки, предложит нужные настройки и запустит установленный режим.')
@@ -271,41 +273,61 @@ def wizard(config):
         except (RuntimeError,subprocess.SubprocessError) as error:
             ui.note(str(error) if isinstance(error,RuntimeError) else 'Не удалось выполнить подключение SSH.','red')
             if not yes('Изменить данные подключения и повторить?',True):return
-    report=doctor.inspect(config)
+    selected = {**config, **voice_profile}
+    report=doctor.inspect(selected)
     if report['host_missing']:
         print('Нужны компоненты ПК:',', '.join(report['host_missing']))
         if sys.platform=='win32' or yes('Установить пакеты через системный менеджер?'):
             dependencies.install(config['mode'],missing=report['host_missing'])
-    report=doctor.inspect(config) if report['host_missing'] else report
-    show(report);doctor.require(config,report=report,warn=False)
-    apply_model(config,report.get('model'))
-    api=uses_openai(config)
-    ui.step(4,'Доступность OpenAI API' if api else 'Доступность ChatGPT');network_result=network.check(config);show(network_result)
+    report=doctor.inspect(selected) if report['host_missing'] else report
+    show(report);doctor.require(selected,report=report,warn=False)
+    apply_model(selected,report.get('model'))
+    api=uses_openai(selected)
+    ui.step(4,'Доступность OpenAI API' if api else 'Доступность ChatGPT')
+    network_result={}
+    if api:ui.note('Проверю соединение с OpenAI API после установки.')
+    else:
+        network_result=network.check(selected)
+        show(network_result)
     ui.step(5,'Настройка режима')
     if api:
         ui.note('Ключ проекта сохранён на колонке.' if report.get('login_saved') else 'После установки мастер предложит ввести ключ проекта OpenAI API.')
     else:
         ui.note('Сохранённый вход будет использован повторно. При необходимости его можно обновить после установки.' if report.get('login_saved') else 'После установки мастер предложит войти в ChatGPT.')
     ui.step(6,'Дополнительные настройки')
-    options=installation_options(config,network_result)
+    options=installation_options(selected,network_result)
     use_vpn=options['use_vpn'];vpn_source=options['source'];vpn_selection=options['selection']
-    ui.step(7,'Установка и проверка');ui.note('Режим: '+config['mode']+'  Автозапуск: '+('да' if config['autostart'] else 'нет')+'  VLESS: '+('да' if use_vpn else 'нет'),'cyan')
+    ui.step(7,'Установка и проверка');ui.note('Режим: '+selected['mode']+'  Автозапуск: '+('да' if selected['autostart'] else 'нет')+'  VLESS: '+('да' if use_vpn else 'нет'),'cyan')
     from . import storage
     ui.note('Проверяю место для выбранных компонентов…','cyan')
-    engine=vpn_selection['selected'].get('_engine','sing-box') if vpn_selection else config['vpn'].get('engine','sing-box') if use_vpn else None
-    space=storage.report(config,vpn_engine=engine)
+    engine=vpn_selection['selected'].get('_engine','sing-box') if vpn_selection else selected['vpn'].get('engine','sing-box') if use_vpn else None
+    space=storage.report(selected,vpn_engine=engine)
     show_storage(space);storage.require(space)
     if not yes('Применить настройки и обновить установленную программу?' if updating else 'Применить эти настройки и установить?',True):return
     from .install import install
-    save(config);show(install(config,activate=False))
+    native_update = config['mode']=='native' and config.get('installed',False)
+    if native_update:
+        # VPN setup may persist its settings. Keep the current voice profile
+        # until the new settings and native start succeed together.
+        if any(config.get(key)!=value for key,value in voice_profile.items()):
+            realtime.require_idle(config)
+    else:
+        config.update(selected)
+        show(install(config,activate=False))
     if vpn_source:
-        with ui.activity('Устанавливаю и проверяю VLESS'):result=vpn.configure(config,vpn_source,selection=vpn_selection)
-        show(result)
-    elif config['mode']=='native' and not use_vpn and config['vpn'].get('enabled'):show(vpn.operate(config,'disable'))
+        with ui.activity('Устанавливаю и проверяю VLESS'):show(vpn.configure(config,vpn_source,selection=vpn_selection))
+    elif config['mode']=='native' and not use_vpn and config['vpn'].get('enabled'):
+        show(vpn.operate(config,'disable'))
+    if native_update:
+        selected['vpn'] = config['vpn']
+        current = install(selected,start_runtime=start_mode)
+        config.update(selected)
     if config['mode']=='native':
         config['vpn']['autostart']=options['vpn_autostart'];autostart.station_flag(config,'vpn-autostart',options['vpn_autostart'])
-    with ui.activity('Запускаю GPT и проверяю контроллер'):current=start_mode(config)
+    if not native_update:
+        with ui.activity('Запускаю GPT и проверяю контроллер'):current=start_mode(config)
     show(current)
+    if api:show(network.check(config))
     with ui.activity('Сохраняю автозапуск'):
         autostart.set_enabled(config,config['autostart']);save(config)
     logged_in=current.get('login_saved',False)
@@ -343,7 +365,9 @@ def _main(argv=None):
     parser.add_argument('--led',choices=STYLES)
     parser.add_argument('--led-scope',choices=LED_SCOPES)
     parser.add_argument('--provider',choices=('chatgpt','openai'),help='голосовой сервис для установки native')
-    parser.add_argument('--model',choices=OPENAI_MODELS,help='модель для OpenAI Realtime')
+    parser.add_argument('--model',help='ID модели для OpenAI Realtime')
+    parser.add_argument('--web-search',choices=('on','off'),help='включить или выключить поиск OpenAI')
+    parser.add_argument('--search-model',help='ID модели Responses для веб-поиска')
     parser.add_argument('--api-key-file',help='файл ключа для команды native login')
     args=parser.parse_args(argv)
     try:
@@ -398,12 +422,19 @@ def _main(argv=None):
             raise ValueError('--provider используется для команды native install')
         if args.api_key_file is not None and args.action!='login':
             raise ValueError('--api-key-file используется для команды native login')
-        if args.model is not None and (mode!='native' or args.action not in ('install','provider')):
-            raise ValueError('--model используется для команд native install и native provider')
-        if args.provider is not None:config['native_provider']=args.provider
-        if args.model is not None and args.action=='install':
-            if not uses_openai(config):raise ValueError('--model требует режима OpenAI API')
-            config['openai_model']=args.model
+        api_options={'openai_model':args.model,
+                     'openai_web_search':args.web_search=='on' if args.web_search is not None else None,
+                     'openai_search_model':args.search_model}
+        chosen={key:value for key,value in api_options.items() if value is not None}
+        if chosen and (mode!='native' or args.action not in ('install','provider')):
+            raise ValueError('Параметры OpenAI используются для команд native install и native provider')
+        install_profile={}
+        if args.action=='install':
+            if args.provider is not None:install_profile['native_provider']=args.provider
+            if chosen and not uses_openai({**config,**install_profile}):
+                raise ValueError('Параметры OpenAI требуют --provider openai')
+            install_profile.update(chosen)
+            if args.yes or args.dry_run or args.operation=='components':config.update(install_profile)
         if args.action!='help' and not (args.action in ('install','ssh') and not args.yes and not args.dry_run):validate(config)
         action=args.action
         devices.require_current(config,action)
@@ -421,7 +452,7 @@ def _main(argv=None):
             elif args.dry_run or args.yes:
                 from .install import install
                 show(install(config,activate=not args.no_start,dry_run=args.dry_run))
-            else:wizard(config)
+            else:wizard(config,install_profile)
         elif action in ['start','run']:show(start_mode(config,foreground=action=='run'))
         elif action=='toggle':show(toggle_mode(config))
         elif action=='stop':runtime.stop(config);ui.note('Остановлено; штатная Алиса восстановлена.','green')
@@ -485,10 +516,25 @@ def _main(argv=None):
             if mode!='native':raise ValueError('Голосовой сервис выбирается в нативном режиме')
             provider=args.operation or ui.select('Голосовой сервис',realtime.PROVIDERS,default=config.get('native_provider','chatgpt'))
             model=args.model
-            if args.operation is None and provider=='openai' and model is None:
-                model=ui.select('Модель OpenAI Realtime',[(name,name) for name in OPENAI_MODELS],default=config.get('openai_model',OPENAI_MODELS[0]))
-            realtime.configure(config,provider,model)
-            show({'provider':provider,**({'model':config.get('openai_model',OPENAI_MODELS[0])} if provider=='openai' else {})})
+            web_search=api_options['openai_web_search']
+            search_model=args.search_model
+            if args.operation is None and provider=='openai':
+                current=config.get('openai_model',OPENAI_MODELS[0])
+                if model is None:
+                    models=tuple(dict.fromkeys((*OPENAI_MODELS,current)))
+                    model=ui.select('Модель OpenAI Realtime',[(name,name) for name in models]+[('Другой совместимый ID','custom')],default=current)
+                    if model=='custom':model=ui.text('ID модели OpenAI Realtime',current)
+                if web_search is None:
+                    web_search=yes('Включить веб-поиск OpenAI?',config.get('openai_web_search',True))
+                if web_search and search_model is None:
+                    search_model=ui.text('Модель Responses для веб-поиска',config.get('openai_search_model',OPENAI_SEARCH_MODEL))
+            realtime.configure(config,provider,model,web_search=web_search,search_model=search_model)
+            result={'provider':provider}
+            if provider=='openai':
+                result.update(model=config.get('openai_model',OPENAI_MODELS[0]),
+                              web_search=config.get('openai_web_search',True),
+                              search_model=config.get('openai_search_model',OPENAI_SEARCH_MODEL))
+            show(result)
         elif action=='logout':accounts.logout(config)
         elif action=='verify':show(verify_with_stun_retry(config))
         elif action=='voice':
