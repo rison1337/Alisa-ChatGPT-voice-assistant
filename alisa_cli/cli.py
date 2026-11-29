@@ -1,5 +1,7 @@
 import argparse,copy,json,subprocess,sys,time
-from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,VOICES,OPENAI_VOICES,OPENAI_MODELS,OPENAI_SEARCH_MODEL,load,save,validate,uses_openai
+from .state import (ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,VOICES,OPENAI_VOICES,OPENAI_MODELS,
+                    LIVE_MODELS,LIVE_VOICES,NATIVE_PROVIDERS,load,save,search_keys,search_preferences,
+                    validate,uses_openai,voice_model,voice_model_key)
 from . import doctor,network,runtime,autostart,accounts,vpn,realtime
 from . import ui,ssh_setup,dependencies
 from . import __version__,updates
@@ -116,7 +118,7 @@ def verify(config):
         finally:subprocess.run([sys.executable,str(ROOT/'engines/bridge/voice.py'),'close'],env=env,capture_output=True,timeout=15)
     current = realtime.require_idle(config) if uses_openai(config) else runtime.status(config)
     if not current.get('agent_connected'):runtime.start(config)
-    if uses_openai(config) and runtime.status(config).get('provider') != 'openai':
+    if uses_openai(config) and not runtime.native_profile_matches(config,runtime.status(config)):
         raise RuntimeError('Сначала запустите нативный клиент с выбранным сервисом OpenAI API.')
     runtime.native_action(config,'open')
     try:
@@ -133,7 +135,12 @@ def verify(config):
             s=runtime.status(config)
             if s.get('error'):raise RuntimeError(friendly(s['error']))
             audio=s.get('audio',{})
-            if audio.get('assistant_text_seen') and audio.get('audible_blocks',0)>8:
+            if config.get('native_provider')=='openai-live':
+                diagnostic=audio.get('live',{})
+                answered=diagnostic.get('check_matched') and diagnostic.get('check_audio_blocks',0)>8
+            else:
+                answered=audio.get('assistant_text_seen') and audio.get('audible_blocks',0)>8
+            if answered:
                 # Finish the short fixed reply before closing its context.
                 time.sleep(3);audio=runtime.status(config).get('audio',audio)
                 return {'real_reply_verified':True,'audio_engine':audio.get('audio_engine'),'alsa_underruns':audio.get('alsa_underruns'),
@@ -206,10 +213,12 @@ def friendly(error):
        'openai_key_invalid':'Проверьте формат и права доступа к ключу OpenAI API.',
        'openai_http_401':'OpenAI API отклонил ключ. Обновите ключ через alisa native login.',
        'openai_http_403':'OpenAI API отказал в доступе. Проверьте доступ проекта к модели и регион использования.',
-       'openai_http_404':'Модель OpenAI Realtime недоступна для этого проекта.',
+       'openai_http_404':'Голосовая модель OpenAI недоступна для этого проекта.',
        'openai_http_429':'OpenAI API отклонил запрос из-за лимита или отсутствия API-кредитов.',
        'openai_rate_limit':'Сработал лимит OpenAI Realtime.',
-       'openai_channel_closed':'Оборвался управляющий канал OpenAI Realtime.',
+       'openai_channel_closed':'Оборвался управляющий канал OpenAI.',
+       'openai_live_session_ended':'OpenAI завершил сеанс GPT-Live. Разговор можно открыть заново.',
+       'openai_live_session_error':'Ошибка голосового сеанса GPT-Live.',
        'openai_transport_failed':'Нет связи с OpenAI API. Проверьте подключение колонки.',
        'openai_history_write_failed':'Не удалось сохранить контекст OpenAI Realtime на колонке.',
        'voice_server_error':'ChatGPT завершил голосовой сеанс с server_error. Возвращена Алиса.',
@@ -364,8 +373,8 @@ def _main(argv=None):
     parser.add_argument('--dry-run',action='store_true');parser.add_argument('--yes',action='store_true');parser.add_argument('--no-start',action='store_true')
     parser.add_argument('--led',choices=STYLES)
     parser.add_argument('--led-scope',choices=LED_SCOPES)
-    parser.add_argument('--provider',choices=('chatgpt','openai'),help='голосовой сервис для установки native')
-    parser.add_argument('--model',help='ID модели для OpenAI Realtime')
+    parser.add_argument('--provider',choices=tuple(NATIVE_PROVIDERS),help='голосовой сервис для установки native')
+    parser.add_argument('--model',help='ID голосовой модели OpenAI')
     parser.add_argument('--web-search',choices=('on','off'),help='включить или выключить поиск OpenAI')
     parser.add_argument('--search-model',help='ID модели Responses для веб-поиска')
     parser.add_argument('--api-key-file',help='файл ключа для команды native login')
@@ -422,9 +431,11 @@ def _main(argv=None):
             raise ValueError('--provider используется для команды native install')
         if args.api_key_file is not None and args.action!='login':
             raise ValueError('--api-key-file используется для команды native login')
-        api_options={'openai_model':args.model,
-                     'openai_web_search':args.web_search=='on' if args.web_search is not None else None,
-                     'openai_search_model':args.search_model}
+        install_provider=args.provider or config.get('native_provider','chatgpt')
+        enabled_key,search_model_key=search_keys(install_provider)
+        api_options={voice_model_key(install_provider):args.model,
+                     enabled_key:args.web_search=='on' if args.web_search is not None else None,
+                     search_model_key:args.search_model}
         chosen={key:value for key,value in api_options.items() if value is not None}
         if chosen and (mode!='native' or args.action not in ('install','provider')):
             raise ValueError('Параметры OpenAI используются для команд native install и native provider')
@@ -432,7 +443,7 @@ def _main(argv=None):
         if args.action=='install':
             if args.provider is not None:install_profile['native_provider']=args.provider
             if chosen and not uses_openai({**config,**install_profile}):
-                raise ValueError('Параметры OpenAI требуют --provider openai')
+                raise ValueError('Параметры OpenAI требуют --provider openai или --provider openai-live')
             install_profile.update(chosen)
             if args.yes or args.dry_run or args.operation=='components':config.update(install_profile)
         if args.action!='help' and not (args.action in ('install','ssh') and not args.yes and not args.dry_run):validate(config)
@@ -516,31 +527,35 @@ def _main(argv=None):
             if mode!='native':raise ValueError('Голосовой сервис выбирается в нативном режиме')
             provider=args.operation or ui.select('Голосовой сервис',realtime.PROVIDERS,default=config.get('native_provider','chatgpt'))
             model=args.model
-            web_search=api_options['openai_web_search']
+            web_search=api_options[enabled_key]
             search_model=args.search_model
-            if args.operation is None and provider=='openai':
-                current=config.get('openai_model',OPENAI_MODELS[0])
+            selected_profile={**config,'native_provider':provider}
+            if args.operation is None and uses_openai(selected_profile):
+                current=voice_model(selected_profile)
+                saved_search,saved_search_model=search_preferences(selected_profile)
                 if model is None:
-                    models=tuple(dict.fromkeys((*OPENAI_MODELS,current)))
-                    model=ui.select('Модель OpenAI Realtime',[(name,name) for name in models]+[('Другой совместимый ID','custom')],default=current)
-                    if model=='custom':model=ui.text('ID модели OpenAI Realtime',current)
+                    available=LIVE_MODELS if provider=='openai-live' else OPENAI_MODELS
+                    models=tuple(dict.fromkeys((*available,current)))
+                    model=ui.select('Голосовая модель',[(name,name) for name in models]+[('Другой совместимый ID','custom')],default=current)
+                    if model=='custom':model=ui.text('ID голосовой модели',current)
                 if web_search is None:
-                    web_search=yes('Включить веб-поиск OpenAI?',config.get('openai_web_search',True))
+                    web_search=yes('Включить веб-поиск OpenAI?',saved_search)
                 if web_search and search_model is None:
-                    search_model=ui.text('Модель Responses для веб-поиска',config.get('openai_search_model',OPENAI_SEARCH_MODEL))
+                    search_model=ui.text('Модель Responses для веб-поиска',saved_search_model)
             realtime.configure(config,provider,model,web_search=web_search,search_model=search_model)
             result={'provider':provider}
-            if provider=='openai':
-                result.update(model=config.get('openai_model',OPENAI_MODELS[0]),
-                              web_search=config.get('openai_web_search',True),
-                              search_model=config.get('openai_search_model',OPENAI_SEARCH_MODEL))
+            if uses_openai(config):
+                search_on,search_id=search_preferences(config)
+                result.update(model=voice_model(config),web_search=search_on,search_model=search_id)
             show(result)
         elif action=='logout':accounts.logout(config)
         elif action=='verify':show(verify_with_stun_retry(config))
         elif action=='voice':
             if mode!='native':raise ValueError('В браузерном мосте голос выбирается в настройках ChatGPT')
-            current=runtime.status(config).get('settings',{}).get('voice')
-            voices=OPENAI_VOICES if uses_openai(config) else VOICES
+            status=runtime.status(config)
+            current=status.get('settings',{}).get('voice')
+            provider=status.get('provider','chatgpt')
+            voices=LIVE_VOICES if provider=='openai-live' else OPENAI_VOICES if provider=='openai' else VOICES
             voice=args.operation or ui.select('Голос GPT (сохранится на колонке)',[(x,x) for x in voices],default=current if current in voices else None)
             if voice not in voices:raise ValueError('Неизвестный голос')
             if voice==current:ui.note('Голос GPT: '+voice+'. Без изменений.')

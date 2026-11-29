@@ -52,5 +52,6 @@ public:
             if(!n)throw std::runtime_error("alsa_zero_write");at+=static_cast<unsigned long>(n);
         }
     }
-    ~PcmOutput(){if(pcm){drop(pcm);close_pcm(pcm);}if(library)dlclose(library);}
+    void close(){if(pcm){drop(pcm);close_pcm(pcm);pcm=nullptr;}if(library){dlclose(library);library=nullptr;}}
+    ~PcmOutput(){close();}
 };

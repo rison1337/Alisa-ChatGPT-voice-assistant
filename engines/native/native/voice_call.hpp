@@ -1,7 +1,7 @@
 #pragma once
 #include "common.hpp"
 #include "web_auth.hpp"
-#include "realtime_search.hpp"
+#include "live.hpp"
 #include "alsa.hpp"
 #include "playout.hpp"
 #ifdef ALISA_USE_NETEQ
@@ -34,7 +34,7 @@ struct CallOptions {
     std::string expected_reply="готов";
     std::vector<int16_t> probe_pcm;
     std::string search_model;
-    bool probe=false, openai=false;
+    bool probe=false, openai=false, live=false;
     json history=json::array();
 #ifdef ALISA_TRANSPORT_STUDY
     bool normal_speed=false,correct_receiver_reports=false;
@@ -64,6 +64,14 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
     VoiceServerState server_state;
     RealtimeHistory realtime_history;
     RealtimeWebSearch web_search;
+    LiveTranscript live_transcript;
+    LiveWebSearch live_search;
+    std::atomic<bool> live_started{false}, live_closed{false};
+    Clock::time_point live_check_until{};
+    std::string live_check_id,live_check_caption;
+    unsigned int live_check_audio=0;
+    bool live_check_match=false;
+    unsigned int live_overlap_blocks=0;
     unsigned int realtime_response_turn = 0;
     std::string realtime_response, realtime_output, diagnostic_response;
     bool realtime_cut = false;
@@ -134,6 +142,10 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
     }
     void relay_text(const std::string &text){
         if(!dc||!dc->isOpen())throw std::runtime_error("voice_not_connected");
+        if (options.live) {
+            dc->send(live_instruction(text).dump());
+            return;
+        }
         if (options.openai) {
             dc->send(realtime_message("user", text).dump());
             dc->send(json{{"type", "response.create"}}.dump());
@@ -227,10 +239,59 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
         }
     }
 
+    void live_event(const json &event) {
+        const auto kind=event.value("type", std::string());
+        std::lock_guard<std::mutex> lock(mutex);
+        if (kind.size()<=96 && event_types.size()<64) ++event_types[kind];
+        if (kind=="session.started") {
+            live_started=true;
+            changed.notify_all();
+        } else if (kind=="session.closed") {
+            live_closed=true;
+            live_search.finish();
+            if (!stop_requested && !stopping) {
+                failed=true;
+                if (server_state.error.empty()) server_state.error="openai_live_session_ended";
+            }
+            changed.notify_all();
+        } else if (kind=="session.input_transcript.delta" || kind=="session.output_transcript.delta") {
+            const bool assistant=kind=="session.output_transcript.delta";
+            const bool checking=Clock::now()<live_check_until;
+            if (!options.probe && (!checking || !assistant)) live_transcript.append(assistant,event);
+            if (assistant) {
+                assistant_seen=true;
+                if (checking && live_check_caption.size()<2048) {
+                    live_check_caption+=event.value("delta",std::string()).substr(0,2048-live_check_caption.size());
+                    live_check_match=live_check_caption.find("режим готов")!=std::string::npos;
+                }
+                if (options.probe && probe_caption.size()<2048) {
+                    probe_caption += event.value("delta",std::string()).substr(0,2048-probe_caption.size());
+                    probe_reply_match=probe_caption.find(options.expected_reply)!=std::string::npos;
+                }
+            }
+        } else if (kind=="response.event" && !options.search_model.empty()) {
+            live_search.receive(event);
+        } else if (kind=="error") {
+            const auto &detail=event.at("error");
+            const auto field=detail.find("code");
+            const auto code=field!=detail.end() && field->is_string()?field->get<std::string>():std::string();
+            const auto client=detail.find("client_event_id");
+            const bool rejected_check=Clock::now()<live_check_until &&
+                client!=detail.end() && client->is_string() && *client==live_check_id;
+            if (code=="responses_validation_failed") live_search.rejected();
+            else if (!live_started || code=="rate_limit_exceeded" || rejected_check) {
+                failed=true;
+                server_state.error=code=="rate_limit_exceeded" ? "openai_rate_limit" : "openai_live_session_error";
+                changed.notify_all();
+            }
+        }
+    }
+
     void data_message(const std::string &raw){
         if(raw.size()>256*1024)return;
         try{
             json obj=json::parse(raw);
+            if (options.live) { live_event(obj); return; }
             if (options.openai) { realtime_event(obj); return; }
             if(obj.value("type",std::string())=="data_message"&&obj.contains("data"))obj=json::parse(obj["data"].get<std::string>());
             const std::string kind=obj.value("type",std::string("unknown"));
@@ -418,6 +479,27 @@ public:
     }
     bool speaking()const{return is_speaking;}
     void check() {
+        if (options.live) {
+            auto event=live_instruction("Произнеси сейчас только следующие слова: автономный режим готов.");
+            event["event_id"]=random_id();
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                live_check_until=Clock::now()+std::chrono::seconds(10);
+                live_check_id=event["event_id"];
+                live_check_caption.clear();
+                live_check_match=false;
+                live_check_audio=audible_blocks;
+            }
+            try {
+                if (!dc||!dc->isOpen()) throw std::runtime_error("voice_not_connected");
+                dc->send(event.dump());
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(mutex);
+                live_check_until={};
+                throw;
+            }
+            return;
+        }
         if (!options.openai) {
             relay_text("Проверка автономного клиента на колонке. Ответь только: автономный режим готов.");
             return;
@@ -432,9 +514,22 @@ public:
     }
     json history() {
         std::lock_guard<std::mutex> lock(mutex);
-        return realtime_history.view();
+        auto previous=realtime_history.view();
+        return options.live ? live_transcript.context(std::move(previous),live_closed && !failed && audible_blocks>0) : previous;
     }
     void interrupt(){
+        if (options.live) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (!is_speaking) return;
+                ++interruptions;
+                flush_output=true;
+                quiet_until=Clock::now()+std::chrono::milliseconds(150);
+            }
+            if (dc && dc->isOpen())
+                dc->send(live_instruction("Прерви текущий ответ. Дай собеседнику закончить реплику.").dump());
+            return;
+        }
         if (options.openai) {
             web_search.cancel();
             std::string response;
@@ -492,7 +587,15 @@ public:
             result["probe_pcm_frames_expected"]=(options.probe_pcm.size()+319)/320;
             if(!options.probe_pcm.empty())result["probe_answer_blocks"]=probe_answer_blocks.load();
         }
-        if (!options.search_model.empty()) result["web_search"] = web_search.status();
+        if (!options.search_model.empty()) result["web_search"] = options.live ? live_search.status() : web_search.status();
+        if (options.live) {
+            result["live"]={{"session_started",live_started.load()},{"session_closed",live_closed.load()}};
+            if (options.probe) result["live"]["overlap_blocks"]=live_overlap_blocks;
+            if (!live_check_id.empty()) {
+                result["live"]["check_matched"]=live_check_match;
+                result["live"]["check_audio_blocks"]=audible_blocks.load()-live_check_audio;
+            }
+        }
         result["connection"]={{"ice_state",ice_name(ice_state.load())},{"peer_state",peer_name(peer_state.load())},
             {"gathered",gathered.load()},{"data_channel_open",channel_open.load()}};
         if(options.probe)result["rtp_timing"]=playout.timing();
@@ -529,7 +632,10 @@ public:
         if(failed||stop_requested||stopping){std::lock_guard<std::mutex> lock(mutex);
             throw std::runtime_error(server_state.error.empty()?"call_cancelled":server_state.error);}
         std::string answer;
-        if (options.openai) {
+        if (options.live) {
+            const auto session=create_live_session(live_model(),options.voice,options.search_model,history());
+            answer=exchange_live_sdp(auth,std::string(*pc->localDescription()),session,&stop_requested);
+        } else if (options.openai) {
             const auto session = create_realtime_session(
                 realtime_model(), options.voice, !options.probe || !options.probe_pcm.empty(),
                 !options.search_model.empty());
@@ -552,11 +658,13 @@ public:
         pc->setRemoteDescription(rtc::Description(answer,"answer"));
         {
             std::unique_lock<std::mutex> lock(mutex);
-            if(!changed.wait_for(lock,std::chrono::seconds(20),[&]{return channel_open||failed||stop_requested||stopping;}))throw std::runtime_error("webrtc_connect_timeout");
+            if(!changed.wait_for(lock,std::chrono::seconds(20),[&]{
+                return (channel_open&&(!options.live||live_started))||failed||stop_requested||stopping;
+            }))throw std::runtime_error("webrtc_connect_timeout");
         }
         if(failed||stop_requested||stopping){std::lock_guard<std::mutex> lock(mutex);
             throw std::runtime_error(server_state.error.empty()?"call_cancelled":server_state.error);}
-        if (options.openai) {
+        if (options.openai && !options.live) {
             const auto context = history();
             for (const auto &message : context)
                 dc->send(realtime_message(message["role"].get<std::string>(),
@@ -607,7 +715,7 @@ public:
         auto last_speech=Clock::time_point::min(),mute_check=Clock::time_point::min();float gain=1.995262f;unsigned int silence=0;
         bool microphone_allowed=false;
         while(!stop_requested&&!stopping&&!failed){
-            if (!options.search_model.empty() && dc->isOpen()) {
+            if (!options.live && !options.search_model.empty() && dc->isOpen()) {
                 web_search.poll(auth, options.search_model, [this](const json &event) {
                     if (!stop_requested && dc->isOpen()) dc->send(event.dump());
                 });
@@ -652,6 +760,7 @@ public:
             int size=opus_encode(encoder.get(),in,320,encoded,sizeof(encoded));
             unsigned int encode_us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-encode_start).count();
             max_encode_us=std::max(max_encode_us.load(),encode_us);
+            bool fixture_sent=false;
             if(size>0&&track->isOpen()){
                 rtp_config->timestamp+=960;
                 const bool accepted=track->send(reinterpret_cast<const rtc::byte *>(encoded),static_cast<size_t>(size));
@@ -661,7 +770,7 @@ public:
                     if(first_speech_ms.load()==-1&&
                        std::any_of(std::begin(in),std::end(in),[](int16_t sample){return sample!=0;}))
                         time_first(first_speech_ms);
-                    if(fixture_frame)++probe_pcm_sent;
+                    if(fixture_frame){++probe_pcm_sent;fixture_sent=true;}
                 }else ++uplink_rejected;
             }
             if(options.probe&&options.probe_pcm.empty()&&!asked&&Clock::now()-start>std::chrono::milliseconds(500)&&dc->isOpen()){
@@ -726,6 +835,11 @@ public:
             if(power>1920LL*128*128){
                 last_speech=Clock::now();++audible_blocks;
                 if(!options.probe_pcm.empty()&&first_speech_ms.load()>=0)++probe_answer_blocks;
+                if (options.live && fixture_sent &&
+                    std::any_of(std::begin(in),std::end(in),[](int16_t sample){return std::abs(int(sample))>512;})) {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    ++live_overlap_blocks;
+                }
             }
             is_speaking=last_speech!=Clock::time_point::min()&&Clock::now()-last_speech<std::chrono::milliseconds(250);
             silence=peak?0:silence+1;if(silence>=6)gain=1.995262f;
@@ -740,21 +854,40 @@ public:
                 // Wait beyond the complete reply so the server can persist the
                 // final parent, rather than closing on the first audio chunk.
                 const auto answer_blocks=options.probe_pcm.empty()?audible_blocks.load():probe_answer_blocks.load();
-                if(probe_audio.finished()&&answer_blocks>8&&assistant_seen&&Clock::now()-start>std::chrono::seconds(5)&&
+                if(probe_audio.finished()&&answer_blocks>8&&assistant_seen&&(!options.live||probe_reply_match)&&
+                   Clock::now()-start>std::chrono::seconds(5)&&
                    last_speech!=Clock::time_point::min()&&Clock::now()-last_speech>std::chrono::seconds(2))break;
-                if(Clock::now()-start>std::chrono::seconds(30))break;
+                if(Clock::now()-start>std::chrono::seconds(options.live?38:30))break;
             }
             tick+=std::chrono::milliseconds(20);std::this_thread::sleep_until(tick);
+        }
+        const bool stopped_by_client=stop_requested;
+        if (options.live) {
+            input_owner.reset();
+            is_speaking=false;
+            output.close();
+            if (live_started && !live_closed && !stopping && dc->isOpen()) {
+                stop_requested=true;
+                try {
+                    dc->send(json{{"type","session.close"}}.dump());
+                    std::unique_lock<std::mutex> lock(mutex);
+                    changed.wait_for(lock,std::chrono::seconds(3),[&]{return live_closed||!channel_open||stopping;});
+                } catch (const std::exception &) {}
+            }
+            std::lock_guard<std::mutex> lock(mutex);
+            live_search.finish();
         }
         json result=stats();result["underruns"]=output.underruns;
         const bool input_sent=options.probe_pcm.empty()||(probe_audio.finished()&&
             probe_pcm_sent==(options.probe_pcm.size()+319)/320&&first_speech_ms>=0);
         const auto answer_blocks=options.probe_pcm.empty()?audible_blocks.load():probe_answer_blocks.load();
-        result["success"]=!failed&&input_sent&&answer_blocks>8&&assistant_seen;
+        result["success"]=!failed&&input_sent&&answer_blocks>8&&assistant_seen&&
+            (!options.live||!options.probe||probe_reply_match);
         {std::lock_guard<std::mutex> lock(mutex);result["identity"]=identity;
             if(!server_state.error.empty())result["error"]=server_state.error;
-            else if(!input_sent&&!failed&&!stop_requested&&!stopping)result["error"]="probe_pcm_incomplete";
-            if(options.probe&&options.probe_pcm.empty())result["synthetic_caption"]=probe_caption;}
+            else if(!input_sent&&!failed&&!stopped_by_client&&!stopping)result["error"]="probe_pcm_incomplete";
+            else if(options.live&&options.probe&&!probe_reply_match)result["error"]="openai_live_probe_reply_missing";
+            if(options.probe&&(options.probe_pcm.empty()||options.live))result["synthetic_caption"]=probe_caption;}
         stop();pc->close();return result;
     }
     ~VoiceCall(){stop();if(pc)pc->close();}

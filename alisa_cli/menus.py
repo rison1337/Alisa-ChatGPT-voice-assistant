@@ -1,6 +1,6 @@
 """Compact management pages with immediate hints and cached device reads."""
 import time
-from .state import load,STYLE_NAMES,LED_SCOPE_NAMES,uses_openai
+from .state import load,STYLE_NAMES,LED_SCOPE_NAMES,NATIVE_PROVIDERS,uses_openai
 from . import ui
 from .firmware import supports_lighting,LIGHTING_UNAVAILABLE,MODEL_NAMES
 
@@ -16,7 +16,7 @@ def auto_entries(mode,config):
 
 def entries(mode,page,config=None):
     config=config or {}
-    api=mode=='native' and config.get('native_provider')=='openai'
+    api=uses_openai(config)
     if page=='main':
         values=[('GPT — запустить / остановить',('toggle',None)),('Настройки','@settings'),('Ключ OpenAI API' if api else 'Аккаунт ChatGPT','@account')]
         if mode=='native':
@@ -29,7 +29,7 @@ def entries(mode,page,config=None):
         if supports_lighting(config.get('model')):values.append(('Подсветка','@lighting' if mode=='native' else ('settings','led')))
         if mode=='native':
             if config.get('model') in ('bergamot','cucumber'):values.append(('Дисплей GPT',('settings','display')))
-            values.append(('Сервис: '+('OpenAI Realtime API' if api else 'ChatGPT Voice'),('provider',None)))
+            values.append(('Сервис: '+NATIVE_PROVIDERS[config.get('native_provider','chatgpt')],('provider',None)))
             values.append(('Голос GPT',('voice',None)))
             values.append(('STUN: '+('отключён' if config.get('disable_stun',False) else 'включён'),('settings','stun')))
         values+=auto_entries(mode,config)

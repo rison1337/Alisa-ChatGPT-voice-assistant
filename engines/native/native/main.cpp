@@ -18,7 +18,8 @@ int main(int argc,char **argv){
                 {"audio_engine","Sonic PI"},{"audio_pipeline_revision",4},
 #endif
                 {"live_settings_revision",1},{"ice_stun_toggle_revision",1},{"voice_diagnostics_revision",2},
-                {"audio_probe_revision",1},{"openai_realtime_revision",1},{"openai_web_search_revision",2},{"pointer_bits",sizeof(void *)*8},
+                {"audio_probe_revision",1},{"openai_realtime_revision",1},{"openai_web_search_revision",2},
+                {"openai_live_revision",1},{"pointer_bits",sizeof(void *)*8},
                 {"rss_kib",rss_kib()},{"opus",opus_get_version_string()},
                 {"curl",curl_version_info(CURLVERSION_NOW)->version}}.dump()<<"\n";return 0;
         }
@@ -84,8 +85,9 @@ int main(int argc,char **argv){
         if(action!="probe")throw std::runtime_error("unknown_action");
         CallOptions options;options.probe=true;options.device="null";
         options.openai = uses_openai();
+        options.live = voice_provider() == VoiceProvider::Live;
         if (options.openai) {
-            options.voice = "marin";
+            options.voice = default_voice(voice_provider());
             options.search_model = realtime_search_model();
         }
         bool audio_probe=argc==6&&std::string_view(argv[4])=="--audio";
@@ -104,7 +106,7 @@ int main(int argc,char **argv){
 #endif
         }
         if(audio_probe){
-            options.probe_pcm=read_probe_pcm(argv[5]);
+            options.probe_pcm=read_probe_pcm(argv[5],options.live);
             // Use a fresh conversation in the diagnostic, even if the request
             // file was copied from another probe.
             options.conversation_id.clear();
@@ -127,9 +129,11 @@ int main(int argc,char **argv){
                 "probe_reply_match","audible_blocks","alsa_underruns"})
                 if(result.contains(key))report[key]=result[key];
             if (uses_openai()) {
-                for (const char *key : {"event_types", "interruptions"})
+                for (const char *key : {"event_types", "interruptions", "live", "web_search"})
                     if (result.contains(key)) report[key] = result[key];
             }
+            if(result.contains("synthetic_caption"))
+                write_json(state/"probe-synthetic-caption.json",result["synthetic_caption"]);
             std::cout<<report.dump(2)<<"\n";return report.value("success",false)?0:2;
         }
         if(result.contains("identity")){write_json(state/"probe-conversation.json",result["identity"]);result.erase("identity");}

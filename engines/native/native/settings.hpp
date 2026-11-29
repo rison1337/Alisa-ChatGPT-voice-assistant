@@ -1,20 +1,21 @@
 #pragma once
 #include "common.hpp"
+#include "voice_provider.hpp"
 #include <algorithm>
 #include <set>
 
 class Settings {
     fs::path file;mutable std::mutex mutex;json doc;
-    bool openai;
+    VoiceProvider provider;
     void save(){write_json(file,doc);}
     json &find(const std::string &id){
         for(auto &chat:doc["chats"])if(chat.value("id",std::string())==id)return chat;
         throw std::runtime_error("chat_not_found");
     }
 public:
-    explicit Settings(fs::path path,bool api=false):file(std::move(path)),openai(api){
+    explicit Settings(fs::path path,VoiceProvider service=VoiceProvider::ChatGPT):file(std::move(path)),provider(service){
         if(fs::exists(file))doc=read_json(file);
-        else {doc={{"version",1},{"voice",openai?"marin":"cove"},{"selected",""},{"previous",""},{"chats",json::array()}};save();}
+        else {doc={{"version",1},{"voice",default_voice(provider)},{"selected",""},{"previous",""},{"chats",json::array()}};save();}
         if(doc.value("version",0)!=1||!doc["chats"].is_array()||doc["chats"].size()>64)throw std::runtime_error("invalid_settings");
     }
     json view()const{std::lock_guard<std::mutex> lock(mutex);return doc;}
@@ -23,12 +24,14 @@ public:
         static const std::set<std::string> realtime_voices={
             "alloy","ash","ballad","coral","echo","sage","shimmer","verse","marin","cedar"
         };
-        if (!openai) {
+        if (provider==VoiceProvider::ChatGPT) {
             if(value=="arbor")value="fathom";
             if(value=="sol")value="glimmer";
             if(value=="spruce")value="orbit";
         }
-        if (!(openai ? realtime_voices : allowed).count(value))
+        const auto &voices = provider==VoiceProvider::Live ? live_voices() :
+            provider==VoiceProvider::Realtime ? realtime_voices : allowed;
+        if (!voices.count(value))
             throw std::runtime_error("invalid_voice");
         std::lock_guard<std::mutex> lock(mutex);doc["voice"]=value;save();
     }

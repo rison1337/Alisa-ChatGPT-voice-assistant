@@ -5,20 +5,23 @@ from pathlib import Path
 
 from . import runtime, ui
 from .ssh import Station
-from .state import OPENAI_MODELS, OPENAI_SEARCH_MODEL, save, validate
+from .state import (LIVE_MODELS, NATIVE_PROVIDERS, OPENAI_MODELS, OPENAI_SEARCH_MODEL,
+                    save, search_keys, uses_openai, validate, voice_model_key)
 
 KEY = runtime.NATIVE + '/state/openai-api.key'
-PROVIDERS = [('ChatGPT Voice', 'chatgpt'), ('OpenAI Realtime API', 'openai')]
+PROVIDERS = [(label, provider) for provider, label in NATIVE_PROVIDERS.items()]
 BUSY = ('active', 'connecting', 'opening', 'starting', 'stopping')
 
 
-def check_client(info):
-    if info.get('openai_realtime_revision') != 1 or info.get('openai_web_search_revision') != 2:
+def check_client(info, provider='openai'):
+    supported = (info.get('openai_live_revision') == 1 if provider == 'openai-live' else
+                 info.get('openai_realtime_revision') == 1 and info.get('openai_web_search_revision') == 2)
+    if not supported:
         raise RuntimeError('Для режима OpenAI API обновите компоненты колонки.')
 
 
-def require_client(station):
-    check_client(json.loads(station.text(runtime.NATIVE + '/bin/alisa-standalone info')))
+def require_client(station, provider='openai'):
+    check_client(json.loads(station.text(runtime.NATIVE + '/bin/alisa-standalone info')), provider)
 
 
 def require_idle(config):
@@ -32,20 +35,21 @@ def configure(config, provider, model=None, *, web_search=None, search_model=Non
     if config['mode'] != 'native':
         raise ValueError('OpenAI API доступен в нативном режиме.')
     candidate = {**config, 'native_provider': provider}
-    options = {'openai_model': model, 'openai_web_search': web_search,
-               'openai_search_model': search_model}
+    enabled_key,search_model_key=search_keys(provider)
+    options = {voice_model_key(provider): model, enabled_key: web_search, search_model_key: search_model}
     chosen = {key:value for key,value in options.items() if value is not None}
-    if chosen and provider != 'openai':
-        raise ValueError('Настройки API доступны только для OpenAI Realtime.')
+    if chosen and not uses_openai(candidate):
+        raise ValueError('Настройки доступны только для OpenAI API.')
     candidate.update(chosen)
     validate(candidate)
     defaults = {'native_provider':'chatgpt', 'openai_model':OPENAI_MODELS[0],
-                'openai_web_search':True, 'openai_search_model':OPENAI_SEARCH_MODEL}
+                'openai_live_model':LIVE_MODELS[0],
+                enabled_key:True, search_model_key:OPENAI_SEARCH_MODEL}
     changed = any(config.get(key,default)!=candidate.get(key,default) for key,default in defaults.items())
     if config.get('installed'):
         station = Station(config)
-        if provider == 'openai':
-            require_client(station)
+        if uses_openai(candidate):
+            require_client(station, provider)
         current = runtime.status(config)
         running = bool(current.get('agent_connected'))
         if not changed and (not running or runtime.native_profile_matches(candidate,current)):
@@ -98,7 +102,7 @@ def login(config, key_file=None):
         raise ValueError('Укажите один ключ OpenAI API формата sk-…')
 
     station = Station(config)
-    require_client(station)
+    require_client(station, config['native_provider'])
     require_idle(config)
     station.put(KEY, (key + '\n').encode('ascii'), 0o600)
     ui.note('Ключ сохранён на колонке. Проверить доступ к модели и звук можно через verify.', 'green')

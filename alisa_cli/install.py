@@ -119,7 +119,7 @@ def install(config,activate=True,dry_run=False,*,start_runtime=None):
                     native_action(config,'led',config['led'])
                 info=json.loads(s.text(NATIVE+'/bin/alisa-standalone info'))
                 if info.get('audio_pipeline_revision')!=5:raise RuntimeError('Версия клиента после установки не совпала')
-                if uses_openai(config):check_client(info)
+                if uses_openai(config):check_client(info, config['native_provider'])
             if activate:
                 starting = not was_running or restart
                 with ui.activity('Запускаю выбранный режим'):

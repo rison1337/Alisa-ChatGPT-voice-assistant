@@ -78,6 +78,27 @@ class RealtimeProviderTests(unittest.TestCase):
         reported['search_model'] = ''
         self.assertTrue(runtime.native_profile_matches(cfg, reported))
 
+    def test_live_has_its_own_profile_and_uses_the_same_key(self):
+        config = configuration(openai_model='gpt-realtime-2.1', openai_search_model='gpt-5.4-mini')
+        config['installed'] = False
+        with patch.object(realtime, 'save'):
+            realtime.configure(config, 'openai-live', web_search=False, search_model='gpt-6-luna')
+            env = runtime.native_environment(config)
+            self.assertIn(b'ALISA_VOICE_PROVIDER=openai-live\n', env)
+            self.assertIn(b'ALISA_OPENAI_MODEL=gpt-live-1.1\n', env)
+            self.assertIn(b"ALISA_OPENAI_SEARCH_MODEL=''\n", env)
+            self.assertIn('brise', state.LIVE_VOICES)
+            self.assertNotIn('brise', state.OPENAI_VOICES)
+            realtime.configure(config, 'openai')
+            self.assertEqual(state.voice_model(config), 'gpt-realtime-2.1')
+            self.assertEqual(state.search_model(config), 'gpt-5.4-mini')
+            realtime.configure(config, 'openai-live', web_search=True)
+        self.assertEqual(state.search_model(config), 'gpt-6-luna')
+        self.assertTrue(state.uses_openai(config))
+        with self.assertRaisesRegex(RuntimeError, 'обновите компоненты'):
+            realtime.check_client({'openai_realtime_revision': 1,'openai_web_search_revision': 2}, 'openai-live')
+        realtime.check_client({'openai_live_revision': 1}, 'openai-live')
+
     def test_active_conversation_prevents_provider_switch(self):
         config = configuration()
         with patch.object(realtime, 'Station') as station, \

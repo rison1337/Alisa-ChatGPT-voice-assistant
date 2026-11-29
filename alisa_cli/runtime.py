@@ -1,5 +1,5 @@
 import json,os,shlex,subprocess,sys,time
-from .state import HOME,ROOT,load,save,write_private,command_file,uses_openai,OPENAI_MODELS,search_model
+from .state import HOME,ROOT,load,save,write_private,command_file,uses_openai,voice_model,search_model
 from .ssh import Station,check_result
 from .errors import PublicError
 from .firmware import supports_lighting
@@ -65,8 +65,8 @@ def native_environment(config):
     style=config['led'] if supports_lighting(config.get('model')) else 'off'
     lines=['export ALISA_LED_STYLE='+shlex.quote(style)]
     if uses_openai(config):
-        lines += ['export ALISA_VOICE_PROVIDER=openai',
-                  'export ALISA_OPENAI_MODEL='+shlex.quote(config.get('openai_model',OPENAI_MODELS[0])),
+        lines += ['export ALISA_VOICE_PROVIDER='+shlex.quote(config['native_provider']),
+                  'export ALISA_OPENAI_MODEL='+shlex.quote(voice_model(config)),
                   'export ALISA_OPENAI_SEARCH_MODEL='+shlex.quote(search_model(config))]
     if config.get('model')=='bergamot':lines.append('export ALISA_MINI3_CLOCK_EYES=1')
     if config.get('model')=='cucumber':
@@ -81,7 +81,7 @@ def native_profile_matches(config,current):
     if current.get('provider','chatgpt')!=config.get('native_provider','chatgpt'):
         return False
     if uses_openai(config):
-        return (current.get('model')==config.get('openai_model',OPENAI_MODELS[0]) and
+        return (current.get('model')==voice_model(config) and
                 current.get('search_model')==search_model(config))
     return True
 
@@ -182,7 +182,7 @@ def start(config,foreground=False):
         if '/data/opt/alice-voice/' in active:raise RuntimeError('Сначала остановите мост: alisa bridge stop')
         if uses_openai(config):
             from .realtime import require_client
-            require_client(s)
+            require_client(s, config['native_provider'])
         if config.get('disable_stun',False):
             info=json.loads(s.text(NATIVE+'/bin/alisa-standalone info'))
             if info.get('ice_stun_toggle_revision')!=1:

@@ -7,12 +7,12 @@
 #include <sys/stat.h>
 #include <vector>
 
-// The probe reads at most ten seconds of raw s16le, 16 kHz mono PCM.
-inline std::vector<int16_t> read_probe_pcm(const fs::path &path){
+// Read bounded raw s16le, 16 kHz mono PCM for isolated probes.
+inline std::vector<int16_t> read_probe_pcm(const fs::path &path, bool live=false){
     SocketOwner input;
     input.fd=open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK);
     struct stat st{};
-    constexpr int max_bytes=10*16000*2;
+    const int max_bytes=(live?24:10)*16000*2;
     if(input.fd<0||fstat(input.fd,&st)!=0||!S_ISREG(st.st_mode)||
        st.st_size<640||st.st_size>max_bytes||st.st_size%2!=0)
         throw std::runtime_error("invalid_probe_pcm");

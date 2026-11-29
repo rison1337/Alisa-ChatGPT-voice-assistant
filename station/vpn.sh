@@ -105,7 +105,7 @@ watch)
         if [ "$task_health" -ge 20 ]; then
             task_health=0
             task_health_check=vpn-health
-            if grep -qx 'export ALISA_VOICE_PROVIDER=openai' /data/opt/alisa-standalone/runtime.env 2>/dev/null; then
+            if grep -Eq '^export ALISA_VOICE_PROVIDER=openai(-live)?$' /data/opt/alisa-standalone/runtime.env 2>/dev/null; then
                 task_health_check=openai-network-check
             fi
             if ! env ALISA_VPN_REQUIRED=1 ALISA_PROXY_URL=socks5h://127.0.0.1:18081 LD_PRELOAD="$BASE/mark.so" /data/opt/alisa-standalone/bin/alisa-standalone "$task_health_check" >/dev/null 2>&1; then

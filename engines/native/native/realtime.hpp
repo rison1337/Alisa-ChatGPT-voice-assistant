@@ -2,17 +2,13 @@
 
 #include "ca_store.hpp"
 #include "common.hpp"
+#include "voice_provider.hpp"
 #include <algorithm>
 #include <curl/curl.h>
 #include <deque>
 #include <memory>
 #include <string_view>
 #include <sys/stat.h>
-
-inline bool uses_openai() {
-    const char *provider = getenv("ALISA_VOICE_PROVIDER");
-    return provider && std::string_view(provider) == "openai";
-}
 
 inline std::string realtime_model() {
     const char *model = getenv("ALISA_OPENAI_MODEL");
@@ -130,6 +126,35 @@ inline long realtime_network_status() {
     return status;
 }
 
+inline std::string openai_sdp_response(CURL *handle, std::atomic<bool> *cancel) {
+    std::string answer;
+    configure_realtime_route(handle);
+    curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 8L);
+    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(handle, CURLOPT_XFERINFODATA, cancel);
+    curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION,
+        +[](void *context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+            return (stopping || (context && static_cast<std::atomic<bool> *>(context)->load())) ? 1 : 0;
+        });
+    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &answer);
+    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION,
+        +[](char *data, size_t size, size_t count, void *context) -> size_t {
+            auto &body = *static_cast<std::string *>(context);
+            const size_t length = size * count;
+            if (length > 128 * 1024 - body.size()) return 0;
+            body.append(data, length);
+            return length;
+        });
+    const auto result = curl_easy_perform(handle);
+    if (result == CURLE_ABORTED_BY_CALLBACK) throw std::runtime_error("call_cancelled");
+    if (result != CURLE_OK) throw std::runtime_error("openai_transport_failed");
+    long status = 0;
+    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+    if (status != 201 && status != 200) throw std::runtime_error("openai_http_" + std::to_string(status));
+    return answer;
+}
+
 inline std::string exchange_realtime_sdp(const json &auth, const std::string &sdp,
                                          const json &session, std::atomic<bool> *cancel) {
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
@@ -151,35 +176,10 @@ inline std::string exchange_realtime_sdp(const json &auth, const std::string &sd
         throw std::runtime_error("openai_transport_failed");
 
     CURL *handle = curl.get();
-    std::string answer;
     curl_easy_setopt(handle, CURLOPT_URL, "https://api.openai.com/v1/realtime/calls");
     curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers.get());
     curl_easy_setopt(handle, CURLOPT_MIMEPOST, form.get());
-    configure_realtime_route(handle);
-    curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 8L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(handle, CURLOPT_XFERINFODATA, cancel);
-    curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION,
-        +[](void *context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-            return (stopping || (context && static_cast<std::atomic<bool> *>(context)->load())) ? 1 : 0;
-        });
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &answer);
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION,
-        +[](char *data, size_t size, size_t count, void *context) -> size_t {
-            auto &body = *static_cast<std::string *>(context);
-            const size_t length = size * count;
-            if (length > 128 * 1024 - body.size()) return 0;
-            body.append(data, length);
-            return length;
-        });
-
-    const auto result = curl_easy_perform(handle);
-    if (result == CURLE_ABORTED_BY_CALLBACK) throw std::runtime_error("call_cancelled");
-    if (result != CURLE_OK) throw std::runtime_error("openai_transport_failed");
-    long status = 0;
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
-    if (status != 201 && status != 200) throw std::runtime_error("openai_http_" + std::to_string(status));
+    auto answer = openai_sdp_response(handle, cancel);
     if (answer.compare(0, 3, "v=0") != 0) throw std::runtime_error("openai_sdp_invalid");
     return answer;
 }

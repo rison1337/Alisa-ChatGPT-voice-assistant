@@ -13,7 +13,8 @@ inline std::string safe_error(const std::exception &exc){
 
 class VoiceDaemon {
     fs::path state,base;
-    const bool openai;
+    const VoiceProvider provider;
+    const bool openai,live;
     Settings settings;bool test_mode;
     std::unique_ptr<StationAgent> agent;
     std::shared_ptr<VoiceCall> call;
@@ -37,7 +38,7 @@ class VoiceDaemon {
     fs::path history_file(const std::string &id) const {
         if (id.size() != 36 || id.find_first_not_of("0123456789abcdef-") != std::string::npos)
             throw std::runtime_error("invalid_chat_id");
-        return state / "realtime-history" / (id + ".json");
+        return state / (live?"live-history":"realtime-history") / (id + ".json");
     }
     void run_calls(){
         while(!ending&&!stopping){
@@ -76,8 +77,9 @@ class VoiceDaemon {
                 if(!entry.value("account_id",std::string()).empty()&&entry["account_id"]!=account)throw std::runtime_error("chat_account_mismatch");
                 CallOptions options;
                 options.openai = openai;
+                options.live = live;
                 if (openai) options.search_model = realtime_search_model();
-                options.voice=settings.view().value("voice",std::string(openai?"marin":"cove"));
+                options.voice=settings.view().value("voice",std::string(default_voice(provider)));
                 if (openai) {
                     const auto file = history_file(id);
                     if (fs::exists(file)) options.history = read_json(file);
@@ -141,8 +143,10 @@ class VoiceDaemon {
     }
 public:
     VoiceDaemon(fs::path directory,bool synthetic)
-        :state(std::move(directory)),base(state.parent_path()),openai(uses_openai()),
-         settings(state/(openai?"realtime-settings.json":"settings.json"),openai),test_mode(synthetic){
+        :state(std::move(directory)),base(state.parent_path()),provider(voice_provider()),
+         openai(provider!=VoiceProvider::ChatGPT),live(provider==VoiceProvider::Live),
+         settings(state/(live?"live-settings.json":openai?"realtime-settings.json":"settings.json"),provider),
+         test_mode(synthetic){
         if(!test_mode){
             fs::create_directories(runtime_directory);fs::permissions(runtime_directory,fs::perms::owner_all);
             fs::copy_file(base/"focus-0.wav",runtime_directory/"focus-0.wav",fs::copy_options::overwrite_existing);
@@ -184,8 +188,9 @@ public:
         }
         info["login_saved"]=fs::exists(state/(openai?"openai-api.key":"web-session.json"));
         if (openai) {
-            info["provider"] = "openai";
-            info["model"] = realtime_model();
+            info["provider"] = live?"openai-live":"openai";
+            info["model"] = live?live_model():realtime_model();
+            if (live) info["voices"] = live_voices();
             info["search_model"] = realtime_search_model();
             info["web_search_enabled"] = !info["search_model"].get<std::string>().empty();
         }
@@ -216,7 +221,7 @@ public:
         preparing_cancel=true;++generation;
         requests.clear();
         if(action=="close"){
-            if(agent)agent->idle();phase=call?"stopping":"idle";
+            if(agent&&(!live||!call))agent->idle();phase=call?"stopping":"idle";
         }else {error.clear();json queued=request;queued["_generation"]=generation;requests.push_back(std::move(queued));}
         changed.notify_all();return {{"ok",true},{"queued",true}};
     }
