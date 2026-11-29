@@ -39,6 +39,10 @@ public:
         free_sw(sw);sw=nullptr;
       }catch(...){if(sw&&free_sw)free_sw(sw);if(pcm&&close_pcm)close_pcm(pcm);pcm=nullptr;if(library)dlclose(library);library=nullptr;throw;}
     }
+    void discard() {
+        auto prepare = symbol<int(*)(void *)>("snd_pcm_prepare");
+        if (drop(pcm) < 0 || prepare(pcm) < 0) throw std::runtime_error("alsa_flush_failed");
+    }
     void drain(){auto fn=symbol<int(*)(void *)>("snd_pcm_drain");if(fn(pcm)<0)throw std::runtime_error("alsa_drain_failed");}
     void write(const short *samples,unsigned long frames){
         unsigned long at=0;int failures=0;
@@ -48,5 +52,6 @@ public:
             if(!n)throw std::runtime_error("alsa_zero_write");at+=static_cast<unsigned long>(n);
         }
     }
-    ~PcmOutput(){if(pcm){drop(pcm);close_pcm(pcm);}if(library)dlclose(library);}
+    void close(){if(pcm){drop(pcm);close_pcm(pcm);pcm=nullptr;}if(library){dlclose(library);library=nullptr;}}
+    ~PcmOutput(){close();}
 };

@@ -37,14 +37,18 @@ fi
 voice=$(sed -n 's/^[[:space:]]*"voice"[[:space:]]*:[[:space:]]*"\([a-z][a-z]*\)".*/\1/p' "$work/status.json" | head -n 1)
 case "$voice" in ''|*[!a-z]*) echo 'Не удалось прочитать выбранный голос.' >&2; exit 2;; esac
 mkdir "$work/state"
-cp "$base/state/web-session.json" "$work/state/web-session.json"
-chmod 600 "$work/state/web-session.json"
 if [ -n "$pcm" ]; then
     printf '{"voice":"%s","expected":"готов"}\n' "$voice" > "$work/request.json"
 else
     printf '{"voice":"%s","text":"Ответь только фразой: автономный режим готов.","expected":"режим готов"}\n' "$voice" > "$work/request.json"
 fi
 if [ -f "$base/runtime.env" ]; then . "$base/runtime.env"; fi
+case "${ALISA_VOICE_PROVIDER:-}" in
+    openai|openai-live) credential=openai-api.key ;;
+    *) credential=web-session.json ;;
+esac
+cp "$base/state/$credential" "$work/state/$credential"
+chmod 600 "$work/state/$credential"
 tools=$(dirname "$base")/alisa-cli
 if [ "${ALISA_VPN_REQUIRED:-0}" = 1 ] || [ -f "$tools/vpn-required" ]; then
     if [ "${ALISA_VPN_REQUIRED:-0}" != 1 ] || [ ! -r "$tools/mark.so" ] ||

@@ -43,10 +43,35 @@ class InstallationFlow(unittest.TestCase):
         space.assert_called_once_with(value,vpn_engine='xray')
         operate.assert_not_called();configure.assert_not_called();self.assertTrue(value['vpn']['enabled'])
 
+    def test_wizard_keeps_original_voice_profile_until_transaction_succeeds(self):
+        value = config()
+        value.update(installed=True, native_provider='chatgpt')
+        requested = {'native_provider': 'openai', 'openai_model': 'gpt-realtime-2.1'}
+        options = {'use_vpn': False, 'source': None, 'selection': None, 'vpn_autostart': False}
+        with contextlib.ExitStack() as stack:
+            for module, name, result in [
+                (cli.ssh_setup, 'missing_tools', []), (cli.doctor, 'inspect', {'host_missing': []}),
+                (cli.doctor, 'require', None), (cli, 'installation_options', options),
+                (cli, 'show', None), (cli, 'show_storage', None), (cli, 'yes', True),
+                (storage, 'report', {'enough': True}), (ui, 'note', None), (ui, 'step', None),
+                (cli.realtime, 'require_idle', {'phase': 'idle'}),
+            ]:
+                stack.enter_context(patch.object(module, name, return_value=result))
+            ssh = stack.enter_context(patch.object(cli, 'setup_key'))
+            save = stack.enter_context(patch.object(cli, 'save'))
+            stage = stack.enter_context(patch('alisa_cli.install.install', side_effect=RuntimeError('start failed')))
+            with self.assertRaisesRegex(RuntimeError, 'start failed'):
+                cli.wizard(value, requested)
+        ssh.assert_called_once_with(value, allow_saved=True)
+        self.assertEqual(value['native_provider'], 'chatgpt')
+        self.assertEqual(stage.call_args.args[0]['native_provider'], 'openai')
+        self.assertIs(stage.call_args.kwargs['start_runtime'], cli.start_mode)
+        save.assert_not_called()
+
     def test_repeat_wizard_explains_update_and_does_not_request_login_by_default(self):
         value=config();value['installed']=True;prompts=[];messages=[]
         def yes(title,default=False):prompts.append((title,default));return title.startswith('Применить')
-        with patch.object(cli,'setup_key'),patch.object(cli.doctor,'inspect',return_value={'ok':True,'host_missing':[]}),patch.object(cli.doctor,'require'),patch.object(cli.network,'check',return_value={'country':'DE'}),patch.object(cli,'installation_options',return_value={'use_vpn':False,'source':None,'selection':None,'vpn_autostart':False}),patch.object(cli,'yes',side_effect=yes),patch.object(cli,'show'),patch.object(cli,'show_storage'),patch.object(cli,'save'),patch.object(cli,'start_mode',return_value={'login_saved':True}),patch.object(cli.autostart,'set_enabled'),patch.object(cli.autostart,'station_flag'),patch('alisa_cli.install.install',return_value={'installed':True}),patch.object(storage,'report',return_value={'enough':True}),patch.object(ui,'note',side_effect=lambda text,*args:messages.append(text)),patch.object(ui,'step'):
+        with patch.object(cli,'setup_key'),patch.object(cli.doctor,'inspect',return_value={'ok':True,'host_missing':[]}),patch.object(cli.doctor,'require'),patch.object(cli.network,'check',return_value={'country':'DE'}),patch.object(cli,'installation_options',return_value={'use_vpn':False,'source':None,'selection':None,'vpn_autostart':False}),patch.object(cli,'yes',side_effect=yes),patch.object(cli,'show'),patch.object(cli,'show_storage'),patch.object(cli,'save'),patch.object(cli.autostart,'set_enabled'),patch.object(cli.autostart,'station_flag'),patch('alisa_cli.install.install',return_value={'login_saved':True}),patch.object(storage,'report',return_value={'enough':True}),patch.object(ui,'note',side_effect=lambda text,*args:messages.append(text)),patch.object(ui,'step'):
             cli.wizard(value)
         self.assertTrue(any('Уже установлено' in text for text in messages))
         self.assertIn(('Применить настройки и обновить установленную программу?',True),prompts)

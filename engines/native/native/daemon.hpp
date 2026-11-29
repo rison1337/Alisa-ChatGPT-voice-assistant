@@ -12,7 +12,10 @@ inline std::string safe_error(const std::exception &exc){
 }
 
 class VoiceDaemon {
-    fs::path state,base;Settings settings;bool test_mode;
+    fs::path state,base;
+    const VoiceProvider provider;
+    const bool openai,live;
+    Settings settings;bool test_mode;
     std::unique_ptr<StationAgent> agent;
     std::shared_ptr<VoiceCall> call;
     std::shared_ptr<Child> indicator;
@@ -32,6 +35,11 @@ class VoiceDaemon {
             }pcm.drain();
         }catch(const std::exception &){}
     }
+    fs::path history_file(const std::string &id) const {
+        if (id.size() != 36 || id.find_first_not_of("0123456789abcdef-") != std::string::npos)
+            throw std::runtime_error("invalid_chat_id");
+        return state / (live?"live-history":"realtime-history") / (id + ".json");
+    }
     void run_calls(){
         while(!ending&&!stopping){
             json request;
@@ -47,6 +55,7 @@ class VoiceDaemon {
             std::thread indicator_reader;
             std::shared_ptr<Child> light;
             std::shared_ptr<VoiceCall> active;
+            std::string id;
             try{
                 if(agent&&!agent->acquire())throw std::runtime_error("native_focus_not_ready");
                 auto still_current=[&]{std::lock_guard<std::mutex> lock(mutex);
@@ -58,13 +67,23 @@ class VoiceDaemon {
                     indicator_reader=std::thread([readfd]{char b[128];while(read(readfd,b,sizeof(b))>0){}close(readfd);});
                     std::lock_guard<std::mutex> lock(mutex);indicator=light;
                 }
+                json auth;
+                if (openai) auth = read_realtime_auth(state / "openai-api.key");
                 auto entry=settings.select(action,request.value("chat_id",std::string()));
-                auto auth=ensure_web_auth(state/"web-session.json",&preparing_cancel);
+                id = entry.at("id").get<std::string>();
+                if (!openai) auth = ensure_web_auth(state/"web-session.json",&preparing_cancel);
                 if(!still_current())throw std::runtime_error("call_cancelled");
                 std::string account=auth.contains("account_id")&&auth["account_id"].is_string()?auth["account_id"].get<std::string>():"";
                 if(!entry.value("account_id",std::string()).empty()&&entry["account_id"]!=account)throw std::runtime_error("chat_account_mismatch");
                 CallOptions options;
-                options.voice=settings.view().value("voice",std::string("cove"));
+                options.openai = openai;
+                options.live = live;
+                if (openai) options.search_model = realtime_search_model();
+                options.voice=settings.view().value("voice",std::string(default_voice(provider)));
+                if (openai) {
+                    const auto file = history_file(id);
+                    if (fs::exists(file)) options.history = read_json(file);
+                }
                 options.device=test_mode?"null":"default";
                 if(!test_mode)options.microphone=(runtime_directory/"microphone.sock").string();
                 options.conversation_id=entry.value("conversation_id",std::string());
@@ -73,8 +92,12 @@ class VoiceDaemon {
                 auto call_generation=request.value("_generation",0UL);
                 options.connected=[this,call_generation]{std::lock_guard<std::mutex> lock(mutex);
                     if(call_generation==generation&&!stopping&&!ending)phase="active";};
-                std::string id=entry["id"].get<std::string>();
-                options.update=[this,id,account](const json &values){settings.update(id,values,account);};
+                if (live) options.idle_closing=[this,call_generation]{
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (call_generation==generation) phase="stopping";
+                };
+                if (!openai)
+                    options.update=[this,id,account](const json &values){settings.update(id,values,account);};
                 active=std::make_shared<VoiceCall>(options);
                 {std::lock_guard<std::mutex> lock(mutex);
                     if(request.value("_generation",0UL)!=generation)throw std::runtime_error("call_cancelled");
@@ -93,7 +116,21 @@ class VoiceDaemon {
             }
             // Close an early-failed PeerConnection before returning the device
             // to Alice; no callbacks from this call should outlive cleanup.
-            if(active)active->stop();
+            if (active) {
+                active->stop();
+                if (openai) {
+                    try {
+                        const auto context = active->history();
+                        if (!context.empty()) {
+                            write_json(history_file(id), context);
+                            settings.confirm(id);
+                        }
+                    } catch (const std::exception &) {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        if (error.empty()) error = "openai_history_write_failed";
+                    }
+                }
+            }
             {std::lock_guard<std::mutex> lock(mutex);call.reset();}
             active.reset();
             if(agent)agent->idle();
@@ -109,7 +146,11 @@ class VoiceDaemon {
         if(agent)agent->idle();
     }
 public:
-    VoiceDaemon(fs::path directory,bool synthetic):state(std::move(directory)),base(state.parent_path()),settings(state/"settings.json"),test_mode(synthetic){
+    VoiceDaemon(fs::path directory,bool synthetic)
+        :state(std::move(directory)),base(state.parent_path()),provider(voice_provider()),
+         openai(provider!=VoiceProvider::ChatGPT),live(provider==VoiceProvider::Live),
+         settings(state/(live?"live-settings.json":openai?"realtime-settings.json":"settings.json"),provider),
+         test_mode(synthetic){
         if(!test_mode){
             fs::create_directories(runtime_directory);fs::permissions(runtime_directory,fs::perms::owner_all);
             fs::copy_file(base/"focus-0.wav",runtime_directory/"focus-0.wav",fs::copy_options::overwrite_existing);
@@ -149,7 +190,14 @@ public:
             for(const char *key:{"mode","focus_ready","native_state","commands","recognition_starts","wake_blocks","wire_format"})
                 if(agent->metadata.contains(key))info["native"][key]=agent->metadata[key];
         }
-        info["login_saved"]=fs::exists(state/"web-session.json");
+        info["login_saved"]=fs::exists(state/(openai?"openai-api.key":"web-session.json"));
+        if (openai) {
+            info["provider"] = live?"openai-live":"openai";
+            info["model"] = live?live_model():realtime_model();
+            if (live) info["voices"] = live_voices();
+            info["search_model"] = realtime_search_model();
+            info["web_search_enabled"] = !info["search_model"].get<std::string>().empty();
+        }
         auto preferences=settings.view();
         for(auto &chat:preferences["chats"]){chat.erase("conversation_id");chat.erase("parent_message_id");chat.erase("voice_session_id");chat.erase("account_id");}
         info["settings"]=preferences;return info;
@@ -171,13 +219,14 @@ public:
         if(action=="rename"){settings.rename(request.value("chat_id",std::string()),request.value("title",std::string()));return {{"ok",true}};}
         if(action!="open"&&action!="new"&&action!="close"&&action!="previous"&&action!="select")throw std::runtime_error("unknown_action");
         std::lock_guard<std::mutex> lock(mutex);
-        if(action=="open"&&(phase=="connecting"||phase=="active"))return {{"ok",true},{"already_open",true}};
+        if(action=="open"&&(phase=="connecting"||
+           (phase=="active"&&!(live&&call&&call->closing()))))return {{"ok",true},{"already_open",true}};
         if(action=="select"&&request.value("chat_id",std::string()).empty())throw std::runtime_error("missing_chat");
         if(call)call->stop();
         preparing_cancel=true;++generation;
         requests.clear();
         if(action=="close"){
-            if(agent)agent->idle();phase=call?"stopping":"idle";
+            if(agent&&(!live||!call))agent->idle();phase=call?"stopping":"idle";
         }else {error.clear();json queued=request;queued["_generation"]=generation;requests.push_back(std::move(queued));}
         changed.notify_all();return {{"ok",true},{"queued",true}};
     }

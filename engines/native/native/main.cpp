@@ -18,9 +18,18 @@ int main(int argc,char **argv){
                 {"audio_engine","Sonic PI"},{"audio_pipeline_revision",4},
 #endif
                 {"live_settings_revision",1},{"ice_stun_toggle_revision",1},{"voice_diagnostics_revision",2},
-                {"audio_probe_revision",1},{"pointer_bits",sizeof(void *)*8},
+                {"audio_probe_revision",1},{"openai_realtime_revision",1},{"openai_web_search_revision",2},
+                {"openai_live_revision",1},{"pointer_bits",sizeof(void *)*8},
                 {"rss_kib",rss_kib()},{"opus",opus_get_version_string()},
                 {"curl",curl_version_info(CURLVERSION_NOW)->version}}.dump()<<"\n";return 0;
+        }
+        if (action == "openai-network-check") {
+            const auto status = realtime_network_status();
+            const bool reachable = status == 401 || status == 200 || status == 405;
+            std::cout << json{{"openai_http_status", status}, {"reachable", reachable}}.dump() << "\n";
+            // The VPN watchdog needs proof of transport. The CLI reads the
+            // HTTP status separately to report API rejection.
+            return status > 0 ? 0 : 2;
         }
         if(action=="network-check"||action=="vpn-health"){
             json report={{"country",nullptr},{"voice_verified",false},{"chatgpt_http_status",nullptr}};
@@ -57,7 +66,13 @@ int main(int argc,char **argv){
             std::cout<<json{{"port",18080},{"pairing_code",auth["code"]}}.dump()<<"\n";return 0;
         }
         if(action=="status"){
-            std::cout<<control_request(state,json::object()).dump(2)<<"\n";return 0;
+            auto report = control_request(state, json::object());
+            for (const char *field : {"audio", "last_call"}) {
+                if (report.contains(field) && report[field].is_object() &&
+                    report[field].contains("web_search") && report[field]["web_search"].is_object())
+                    report[field]["web_search"].erase("last_result");
+            }
+            std::cout<<report.dump(2)<<"\n";return 0;
         }
         if(action=="open"||action=="new"||action=="close"||action=="previous"||action=="select"||action=="voice"||action=="check"||action=="led"){
             json request={{"action",action}};
@@ -69,6 +84,12 @@ int main(int argc,char **argv){
         }
         if(action!="probe")throw std::runtime_error("unknown_action");
         CallOptions options;options.probe=true;options.device="null";
+        options.openai = uses_openai();
+        options.live = voice_provider() == VoiceProvider::Live;
+        if (options.openai) {
+            options.voice = default_voice(voice_provider());
+            options.search_model = realtime_search_model();
+        }
         bool audio_probe=argc==6&&std::string_view(argv[4])=="--audio";
         if(argc>4&&!audio_probe)throw std::runtime_error("invalid_probe_arguments");
         if(argc>3){
@@ -85,14 +106,15 @@ int main(int argc,char **argv){
 #endif
         }
         if(audio_probe){
-            options.probe_pcm=read_probe_pcm(argv[5]);
+            options.probe_pcm=read_probe_pcm(argv[5],options.live);
             // Use a fresh conversation in the diagnostic, even if the request
             // file was copied from another probe.
             options.conversation_id.clear();
             options.parent_message_id.clear();
             options.voice_session_id.clear();
         }
-        auto auth=ensure_web_auth(state/"web-session.json");
+        auto auth=options.openai ? read_realtime_auth(state/"openai-api.key") :
+            ensure_web_auth(state/"web-session.json");
         auto call=std::make_shared<VoiceCall>(std::move(options));
         json result;
         try{result=call->run(auth);}
@@ -106,6 +128,12 @@ int main(int argc,char **argv){
                 "probe_pcm_frames_sent","probe_pcm_frames_expected","probe_answer_blocks",
                 "probe_reply_match","audible_blocks","alsa_underruns"})
                 if(result.contains(key))report[key]=result[key];
+            if (uses_openai()) {
+                for (const char *key : {"event_types", "interruptions", "live", "web_search"})
+                    if (result.contains(key)) report[key] = result[key];
+            }
+            if(result.contains("synthetic_caption"))
+                write_json(state/"probe-synthetic-caption.json",result["synthetic_caption"]);
             std::cout<<report.dump(2)<<"\n";return report.value("success",false)?0:2;
         }
         if(result.contains("identity")){write_json(state/"probe-conversation.json",result["identity"]);result.erase("identity");}

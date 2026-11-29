@@ -48,11 +48,15 @@ def browser_user_agent(executable):
     if Path(executable).name.lower()=='msedge.exe':identity+=f' Edg/{major}.0.0.0'
     return identity
 
-def missing():
+def missing(require_browser=True):
     result=[]
-    try:import paramiko,websocket
-    except ImportError:result.append('библиотеки Windows-пакета SSH/браузера')
-    if browser() is None:result.append('Google Chrome или Microsoft Edge')
+    try:
+        import paramiko
+        if require_browser:
+            import websocket
+    except ImportError:
+        result.append('библиотеки Windows-пакета SSH/браузера' if require_browser else 'библиотеки Windows-пакета SSH')
+    if require_browser and browser() is None:result.append('Google Chrome или Microsoft Edge')
     return result
 
 def private_directory(path):

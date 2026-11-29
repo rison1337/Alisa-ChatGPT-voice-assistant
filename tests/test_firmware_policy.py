@@ -100,7 +100,7 @@ class FirmwarePolicy(unittest.TestCase):
         self.assertTrue(any(firmware.WARNING in text for text in messages))
         self.assertFalse(any('Совместимая прошивка: Нет' in text for text in messages))
 
-    def test_profiles_set_capture_gain_only_for_yandexmidi(self):
+    def test_profiles_apply_capture_gain_for_quiet_models(self):
         import importlib.util
         path=Path(__file__).resolve().parents[1]/'engines/native/tools/deploy.py'
         spec=importlib.util.spec_from_file_location('deploy_under_test',path)
@@ -108,13 +108,13 @@ class FirmwarePolicy(unittest.TestCase):
         def launcher():
             return {'nodes':[{'tasks':[{'arg':['--platformd'],'envs':[]},
                                        {'arg':['--mediad'],'envs':[]}]}]}
-        for model,wanted in [('yandexmidi',True),(None,False),('lite2',False),('mini2',False)]:
+        for model,wanted in [('yandexmidi','16'),('cucumber','16'),(None,None),('lite2',None),('mini2','32')]:
             launch,_=module.profiles(launcher(),{'audioclient':{'controller':{'playbackParams':{
                 'OPUS_STREAM':{'gstPipeline':'{STREAM_PIPELINE}'},'PCM_STREAM':{'gstPipeline':'{STREAM_PIPELINE}'},
                 'common':{'gstProperties':{'STREAM_PIPELINE':'appsrc name=stream-src ! {SINK}'}}}}}},model)
             envs=[e for task in launch['nodes'][0]['tasks'] for e in task.get('envs',[])]
-            has=any(e=='ALICE_CAPTURE_GAIN=16' for e in envs)
-            self.assertEqual(has,wanted,f'model={model}')
+            gain=[e.split('=',1)[1] for e in envs if e.startswith('ALICE_CAPTURE_GAIN=')]
+            self.assertEqual(gain,[wanted] if wanted else [],f'model={model}')
 
     def test_standalone_deployer_uses_the_same_policy(self):
         path=Path(__file__).resolve().parents[1]/'engines/native/tools/deploy.py'

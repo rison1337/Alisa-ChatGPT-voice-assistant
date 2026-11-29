@@ -51,5 +51,6 @@ inline long rss_kib() {
 }
 struct SocketOwner {
     int fd=-1;std::string path;
-    ~SocketOwner(){if(fd>=0)close(fd);if(!path.empty())unlink(path.c_str());}
+    void reset(){if(fd>=0){close(fd);fd=-1;}if(!path.empty()){unlink(path.c_str());path.clear();}}
+    ~SocketOwner(){reset();}
 };

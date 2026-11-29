@@ -48,6 +48,9 @@ def profiles(launch,quasar,model=None):
                     if model in ('yandexmidi','cucumber'):
                         # Station 2 and locally tested Midi need capture gain 16.
                         extra.append('ALICE_CAPTURE_GAIN=16')
+                    elif model == 'mini2':
+                        # Measured VQE speech on Mini 2 is about -55 to -70 dBFS RMS.
+                        extra.append('ALICE_CAPTURE_GAIN=32')
                 else:
                     extra=[f'LD_PRELOAD={BASE}/tts_gate.so',f'ALICE_QUASAR_CONFIG={BASE}/quasar.speech.json',
                            f'ALSA_CONFIG_PATH={BASE}/tts-asound.conf',f'ALICE_TTS_GATE_FILE={RUNTIME}/tts.lease',

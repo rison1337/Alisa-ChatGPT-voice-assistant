@@ -24,14 +24,15 @@ class Station2Integration(unittest.TestCase):
         value=state.defaults('native');value['host']='192.0.2.44'
         return value
 
-    def test_shipped_bundle_loads_and_gain_is_isolated_to_station2(self):
+    def test_shipped_bundle_loads_with_per_model_capture_gain(self):
         for model in ('lite1','lite2','mini2','yandexmidi','cucumber'):
             with self.subTest(model=model),patch.object(install,'Station') as station:
                 station.return_value.text.side_effect=stock
                 files=install.native_files(station.return_value,model)
                 launch=json.loads(files[runtime.NATIVE+'/launch.bridge.json'])
                 envs=[env for node in launch['nodes'] for task in node['tasks'] for env in task['envs']]
-                self.assertEqual('ALICE_CAPTURE_GAIN=16' in envs,model in ('yandexmidi','cucumber'))
+                gains={'mini2':['32'],'yandexmidi':['16'],'cucumber':['16']}
+                self.assertEqual([e.split('=',1)[1] for e in envs if e.startswith('ALICE_CAPTURE_GAIN=')],gains.get(model,[]))
                 self.assertEqual(files[runtime.NATIVE+'/run.sh'],(state.ROOT/'engines/native/station/run.sh').read_bytes())
                 self.assertTrue(files[runtime.NATIVE+'/mute_gpio.so'])
                 station.return_value.put.assert_not_called()

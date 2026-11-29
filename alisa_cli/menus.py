@@ -1,6 +1,6 @@
 """Compact management pages with immediate hints and cached device reads."""
 import time
-from .state import load,STYLE_NAMES,LED_SCOPE_NAMES
+from .state import load,STYLE_NAMES,LED_SCOPE_NAMES,NATIVE_PROVIDERS,uses_openai
 from . import ui
 from .firmware import supports_lighting,LIGHTING_UNAVAILABLE,MODEL_NAMES
 
@@ -16,8 +16,9 @@ def auto_entries(mode,config):
 
 def entries(mode,page,config=None):
     config=config or {}
+    api=uses_openai(config)
     if page=='main':
-        values=[('GPT — запустить / остановить',('toggle',None)),('Настройки','@settings'),('Аккаунт ChatGPT','@account')]
+        values=[('GPT — запустить / остановить',('toggle',None)),('Настройки','@settings'),('Ключ OpenAI API' if api else 'Аккаунт ChatGPT','@account')]
         if mode=='native':
             from . import devices
             values.append(('Колонка: '+devices.current_name(),('devices',None)))
@@ -28,6 +29,7 @@ def entries(mode,page,config=None):
         if supports_lighting(config.get('model')):values.append(('Подсветка','@lighting' if mode=='native' else ('settings','led')))
         if mode=='native':
             if config.get('model') in ('bergamot','cucumber'):values.append(('Дисплей GPT',('settings','display')))
+            values.append(('Сервис: '+NATIVE_PROVIDERS[config.get('native_provider','chatgpt')],('provider',None)))
             values.append(('Голос GPT',('voice',None)))
             values.append(('STUN: '+('отключён' if config.get('disable_stun',False) else 'включён'),('settings','stun')))
         values+=auto_entries(mode,config)
@@ -39,7 +41,9 @@ def entries(mode,page,config=None):
                            ('settings','midi-fire-off' if config.get('midi_fire',False) else 'midi-fire-on')))
         if config.get('led_scope','speaking')=='speaking':
             values.append((('[✓]' if config.get('listen_led',False) else '[ ]')+' Подсветка в паузах GPT',('settings','listen-off' if config.get('listen_led',False) else 'listen-on')))
-    elif page=='account':values=[('Войти',('login',None)),('Сменить аккаунт',('login','change')),('Выйти из аккаунта',('logout',None))]
+    elif page=='account':
+        values=[('Указать или заменить ключ',('login',None)),('Удалить ключ',('logout',None))] if api else [
+            ('Войти',('login',None)),('Сменить аккаунт',('login','change')),('Выйти из аккаунта',('logout',None))]
     elif page=='vpn':values=[('Запустить VPN',('vpn','start')),('Остановить VPN',('vpn','stop')),
         ('Сервер / подписка',('vpn','configure')),
         (('[✓]' if config.get('vpn',{}).get('autostart') else '[ ]')+' Автозапуск VLESS',('vpn','autostart-off' if config.get('vpn',{}).get('autostart') else 'autostart-on')),
@@ -51,7 +55,7 @@ def entries(mode,page,config=None):
         ask=preferences()['ask_on_start']
         values=[('Проверить и обновить',('update',None)),
                 (('[✓]' if ask else '[ ]')+' Предлагать при запуске',('update','ask-off' if ask else 'ask-on'))]
-    elif page=='checks':values=[('Колонка и компоненты',('doctor',None)),('Сеть ChatGPT',('network',None)),('Голосовой ответ',('verify',None))]
+    elif page=='checks':values=[('Колонка и компоненты',('doctor',None)),('Сеть OpenAI API' if api else 'Сеть ChatGPT',('network',None)),('Голосовой ответ',('verify',None))]
     elif page=='autostart':values=auto_entries(mode,config)
     else:raise ValueError('Неизвестная страница')
     if mode=='native' and page=='service' and config.get('installed'):
@@ -64,6 +68,7 @@ def run(mode,execute,start_page='main'):
     def view():
         nonlocal configuration
         configuration=load(mode);values=entries(mode,page,configuration)
+        titles['account']='Ключ OpenAI API' if uses_openai(configuration) else 'Аккаунт ChatGPT'
         old=previous.get(page)
         if isinstance(old,tuple) and old not in [value for _,value in values]:
             candidates=[value for _,value in values if isinstance(value,tuple) and value[0]==old[0] and
@@ -106,6 +111,8 @@ def run(mode,execute,start_page='main'):
             from .updates import preferences
             return ('Версия программы: '+__version__+'\nПредложения при запуске: '+('включены' if preferences()['ask_on_start'] else 'выключены')+
                     '\n\nНовая версия устанавливается после выбора «Обновить». Настройки, вход и чаты сохраняются. Для обновления установленных клиентов требуется SSH к колонке.')
+        if uses_openai(configuration) and choice in (('login',None),('logout',None)):
+            return 'Ключ OpenAI API хранится на выбранной колонке.'
         return {('login',None):'Вход в текущем профиле браузера. Подходит для первого входа и восстановления сессии.',
                 ('login','change'):'Откроется чистый профиль для другого аккаунта. Текущий вход сохранится до успешной проверки нового.',
                 ('logout',None):'Удалить текущий вход ChatGPT этого клиента. Чаты аккаунта на сайте и SSH колонки сохранятся.',

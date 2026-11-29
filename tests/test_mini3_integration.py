@@ -87,8 +87,15 @@ class Mini3(unittest.TestCase):
     def test_real_bundle_has_standard_audio_and_scoped_display_helpers(self):
         station=Mock();station.text.side_effect=stock
         mini3=install.native_files(station,'bergamot');mini2=install.native_files(station,'mini2')
-        self.assertEqual(mini3,mini2)
-        launch=json.loads(mini3[runtime.NATIVE+'/launch.bridge.json'])
+        profile=runtime.NATIVE+'/launch.bridge.json'
+        launch=json.loads(mini3.pop(profile))
+        mini2_launch=json.loads(mini2.pop(profile))
+        expected_mini2=copy.deepcopy(launch)
+        expected_mini2['nodes'][0]['tasks'][0]['envs'].append('ALICE_CAPTURE_GAIN=32')
+        self.assertEqual(mini2_launch,expected_mini2)
+        self.assertEqual(mini3.keys(),mini2.keys())
+        for path,data in mini3.items():
+            self.assertTrue(data==mini2[path],path)
         envs=[env for node in launch['nodes'] for task in node['tasks'] for env in task['envs']]
         self.assertFalse(any(env.startswith('ALICE_CAPTURE_GAIN=') for env in envs))
         for name in ('clock-eyes.sh','clock-display.sh','clock-isolation.sh'):
