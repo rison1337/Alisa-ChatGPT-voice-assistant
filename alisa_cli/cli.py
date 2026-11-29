@@ -1,6 +1,6 @@
 import argparse,copy,json,subprocess,sys,time
-from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,VOICES,load,save,validate
-from . import doctor,network,runtime,autostart,accounts,vpn
+from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,VOICES,OPENAI_VOICES,OPENAI_MODELS,load,save,validate,uses_openai
+from . import doctor,network,runtime,autostart,accounts,vpn,realtime
 from . import ui,ssh_setup,dependencies
 from . import __version__,updates
 from .firmware import apply_model,supports_lighting,LIGHTING_UNAVAILABLE
@@ -30,7 +30,7 @@ def installation_help():
       '4. Мастер по очереди предложит VPN, автозапуск, фразы и подсветку.',
       '5. Посмотрите состав пакета, свободное место и итоговый размер.',
       '6. Подтвердите установку: файлы будут скопированы и проверены.',
-      '7. Мастер запустит выбранный режим и предложит вход в ChatGPT и тест голоса.',
+      '7. Мастер запустит выбранный режим и предложит вход в ChatGPT или ввод API-ключа и тест голоса.',
       '', 'После установки пункт «GPT — запустить / остановить» управляет режимом. При запуске настроенный VLESS включается вместе с ним.',
       '«Установка и обслуживание → Удалить программу» возвращает штатную Алису и сохраняет SSH, вход и чаты.']:
         ui.note(line)
@@ -114,7 +114,10 @@ def verify(config):
             from .voice_probe import probe_bridge
             return {'voice_ui_opened':True,**probe_bridge()}
         finally:subprocess.run([sys.executable,str(ROOT/'engines/bridge/voice.py'),'close'],env=env,capture_output=True,timeout=15)
-    if not runtime.status(config).get('agent_connected'):runtime.start(config)
+    current = realtime.require_idle(config) if uses_openai(config) else runtime.status(config)
+    if not current.get('agent_connected'):runtime.start(config)
+    if uses_openai(config) and runtime.status(config).get('provider') != 'openai':
+        raise RuntimeError('Сначала запустите нативный клиент с выбранным сервисом OpenAI API.')
     runtime.native_action(config,'open')
     try:
         deadline=time.monotonic()+45
@@ -199,6 +202,15 @@ def friendly(error):
        'login_required':'Нужно снова войти: login','voice_session_ended':'ChatGPT завершил сеанс; возвращена Алиса.',
        'voice_server_internal_error':'ChatGPT завершил голосовой сеанс с internal_error. Возвращена Алиса. Точная причина отказа сервера не определена.',
        'voice_server_upstream_error':'ChatGPT завершил голосовой сеанс с upstream_error. Возвращена Алиса.',
+       'openai_key_missing':'Нет ключа проекта OpenAI API. Выполните alisa native login.',
+       'openai_key_invalid':'Проверьте формат и права доступа к ключу OpenAI API.',
+       'openai_http_401':'OpenAI API отклонил ключ. Обновите ключ через alisa native login.',
+       'openai_http_403':'OpenAI API отказал в доступе. Проверьте доступ проекта к модели и регион использования.',
+       'openai_http_404':'Модель OpenAI Realtime недоступна для этого проекта.',
+       'openai_http_429':'OpenAI API отклонил запрос из-за лимита или отсутствия API-кредитов.',
+       'openai_rate_limit':'Сработал лимит OpenAI Realtime.',
+       'openai_transport_failed':'Нет связи с OpenAI API. Проверьте подключение колонки.',
+       'openai_history_write_failed':'Не удалось сохранить контекст OpenAI Realtime на колонке.',
        'voice_server_error':'ChatGPT завершил голосовой сеанс с server_error. Возвращена Алиса.',
        'voice_signaling_html_403':'ChatGPT вернул HTTP 403 с HTML до запуска звука. Причина отказа не определена.',
        'voice_signaling_browser_challenge_403':'ChatGPT запросил браузерную проверку при подключении Voice (HTTP 403).',
@@ -212,7 +224,7 @@ def installation_options(config,network_result):
     if config['mode']=='native':
         ui.note('Подключение GPT','bold')
         saved=config['vpn'].get('enabled',False)
-        recommended=network_result.get('country')=='RU'
+        recommended=not uses_openai(config) and network_result.get('country')=='RU'
         choices=([('Оставить сохранённый VLESS','keep')] if saved else [])+[
           ('Настроить VLESS только для GPT'+(' — рекомендуется для российского IP' if recommended else ''),'configure'),
           ('Подключаться без VLESS','off')]
@@ -242,6 +254,8 @@ def installation_options(config,network_result):
 
 def wizard(config):
     updating=config.get('installed',False)
+    if config['mode']=='native' and not updating and 'native_provider' not in config and ui.interactive():
+        config['native_provider']=ui.select('Голосовой сервис',realtime.PROVIDERS,default='chatgpt')
     ui.note(NAMES[config['mode']],'cyan');ui.note('Нужна Лайт 1, Лайт 2, Мини 2, Мини 3, Станция 2 или экспериментальная Миди с готовыми root и SSH. Мост — Лайт 2 и Мини 2.')
     if updating:ui.note('Уже установлено. Мастер обновит программу и настройки; вход ChatGPT и чаты сохранятся.','cyan')
     ui.note('Мастер сам выполнит проверки, предложит нужные настройки и запустит установленный режим.')
@@ -265,9 +279,13 @@ def wizard(config):
     report=doctor.inspect(config) if report['host_missing'] else report
     show(report);doctor.require(config,report=report,warn=False)
     apply_model(config,report.get('model'))
-    ui.step(4,'Доступность ChatGPT');network_result=network.check(config);show(network_result)
+    api=uses_openai(config)
+    ui.step(4,'Доступность OpenAI API' if api else 'Доступность ChatGPT');network_result=network.check(config);show(network_result)
     ui.step(5,'Настройка режима')
-    ui.note('Сохранённый вход будет использован повторно. При необходимости его можно обновить после установки.' if report.get('login_saved') else 'После установки мастер предложит войти в ChatGPT.')
+    if api:
+        ui.note('Ключ проекта сохранён на колонке.' if report.get('login_saved') else 'После установки мастер предложит ввести ключ проекта OpenAI API.')
+    else:
+        ui.note('Сохранённый вход будет использован повторно. При необходимости его можно обновить после установки.' if report.get('login_saved') else 'После установки мастер предложит войти в ChatGPT.')
     ui.step(6,'Дополнительные настройки')
     options=installation_options(config,network_result)
     use_vpn=options['use_vpn'];vpn_source=options['source'];vpn_selection=options['selection']
@@ -291,8 +309,11 @@ def wizard(config):
     with ui.activity('Сохраняю автозапуск'):
         autostart.set_enabled(config,config['autostart']);save(config)
     logged_in=current.get('login_saved',False)
-    if logged_in:ui.note('Вход ChatGPT уже сохранён. Повторная авторизация не нужна.','green')
-    if yes('Обновить вход ChatGPT?' if logged_in else 'Войти в ChatGPT сейчас?',not logged_in):accounts.login(config)
+    if api:
+        if yes('Заменить сохранённый API-ключ?' if logged_in else 'Указать ключ OpenAI API?',not logged_in):accounts.login(config)
+    else:
+        if logged_in:ui.note('Вход ChatGPT уже сохранён. Повторная авторизация не нужна.','green')
+        if yes('Обновить вход ChatGPT?' if logged_in else 'Войти в ChatGPT сейчас?',not logged_in):accounts.login(config)
     if yes('Проверить голос коротким тестовым ответом?',True):
         try:
             show(verify_with_stun_retry(config))
@@ -315,12 +336,15 @@ def _main(argv=None):
     parser=argparse.ArgumentParser(prog='alisa',description='Лайт 1/2, Мини 2/3, Станция 2 и экспериментальная Миди: нативный GPT. Мост — Linux, Лайт 2 и Мини 2.')
     parser.add_argument('--version',action='version',version=__version__)
     parser.add_argument('mode',nargs='?',choices=MODES)
-    parser.add_argument('action',nargs='?',choices=['install','update','devices','start','run','stop','toggle','status','doctor','network','settings','autostart','login','logout','verify','vpn','ssh','voice','storage','uninstall','help'])
+    parser.add_argument('action',nargs='?',choices=['install','update','devices','start','run','stop','toggle','status','doctor','network','settings','autostart','login','logout','verify','vpn','ssh','voice','provider','storage','uninstall','help'])
     parser.add_argument('operation',nargs='?')
     parser.add_argument('--host');parser.add_argument('--port',type=int);parser.add_argument('--user');parser.add_argument('--identity')
     parser.add_argument('--dry-run',action='store_true');parser.add_argument('--yes',action='store_true');parser.add_argument('--no-start',action='store_true')
     parser.add_argument('--led',choices=STYLES)
     parser.add_argument('--led-scope',choices=LED_SCOPES)
+    parser.add_argument('--provider',choices=('chatgpt','openai'),help='голосовой сервис для установки native')
+    parser.add_argument('--model',choices=OPENAI_MODELS,help='модель для OpenAI Realtime')
+    parser.add_argument('--api-key-file',help='файл ключа для команды native login')
     args=parser.parse_args(argv)
     try:
         interactive=not args.action
@@ -370,6 +394,16 @@ def _main(argv=None):
         for key in ['host','port','user','identity']:
             if getattr(args,key) is not None:config[key]=getattr(args,key)
         if args.identity is not None:config.pop('ssh_auth',None)
+        if args.provider is not None and (mode!='native' or args.action!='install'):
+            raise ValueError('--provider используется для команды native install')
+        if args.api_key_file is not None and args.action!='login':
+            raise ValueError('--api-key-file используется для команды native login')
+        if args.model is not None and (mode!='native' or args.action not in ('install','provider')):
+            raise ValueError('--model используется для команд native install и native provider')
+        if args.provider is not None:config['native_provider']=args.provider
+        if args.model is not None and args.action=='install':
+            if not uses_openai(config):raise ValueError('--model требует режима OpenAI API')
+            config['openai_model']=args.model
         if args.action!='help' and not (args.action in ('install','ssh') and not args.yes and not args.dry_run):validate(config)
         action=args.action
         devices.require_current(config,action)
@@ -444,14 +478,25 @@ def _main(argv=None):
             elif operation=='configure':return auto_settings(config)
             elif operation in ['on','off']:autostart.set_enabled(config,operation=='on');save(config);show({'enabled':operation=='on'})
             else:raise ValueError('Используйте autostart on, off или status')
-        elif action=='login':accounts.login(config,change=args.operation=='change')
+        elif action=='login':
+            if args.api_key_file is None:accounts.login(config,change=args.operation=='change')
+            else:accounts.login(config,key_file=args.api_key_file)
+        elif action=='provider':
+            if mode!='native':raise ValueError('Голосовой сервис выбирается в нативном режиме')
+            provider=args.operation or ui.select('Голосовой сервис',realtime.PROVIDERS,default=config.get('native_provider','chatgpt'))
+            model=args.model
+            if args.operation is None and provider=='openai' and model is None:
+                model=ui.select('Модель OpenAI Realtime',[(name,name) for name in OPENAI_MODELS],default=config.get('openai_model',OPENAI_MODELS[0]))
+            realtime.configure(config,provider,model)
+            show({'provider':provider,**({'model':config.get('openai_model',OPENAI_MODELS[0])} if provider=='openai' else {})})
         elif action=='logout':accounts.logout(config)
         elif action=='verify':show(verify_with_stun_retry(config))
         elif action=='voice':
             if mode!='native':raise ValueError('В браузерном мосте голос выбирается в настройках ChatGPT')
             current=runtime.status(config).get('settings',{}).get('voice')
-            voice=args.operation or ui.select('Голос GPT (сохранится на колонке)',[(x,x) for x in VOICES],default=current)
-            if voice not in VOICES:raise ValueError('Неизвестный голос')
+            voices=OPENAI_VOICES if uses_openai(config) else VOICES
+            voice=args.operation or ui.select('Голос GPT (сохранится на колонке)',[(x,x) for x in voices],default=current if current in voices else None)
+            if voice not in voices:raise ValueError('Неизвестный голос')
             if voice==current:ui.note('Голос GPT: '+voice+'. Без изменений.')
             else:
                 runtime.native_action(config,'voice',voice)

@@ -12,6 +12,12 @@ STYLE_NAMES={'rainbow':'Радуга','red':'Красный','blue':'Синий'
 LED_SCOPES=('speaking','active')
 LED_SCOPE_NAMES={'speaking':'Только во время ответа','active':'Во время ответа и прослушивания'}
 VOICES=('breeze','cove','ember','fathom','glimmer','juniper','maple','orbit','vale')
+OPENAI_VOICES=('alloy','ash','ballad','coral','echo','sage','shimmer','verse','marin','cedar')
+OPENAI_MODELS=('gpt-realtime-2.1-mini','gpt-realtime-2.1')
+
+def uses_openai(config):
+    return config.get('mode')=='native' and config.get('native_provider')=='openai'
+
 DEFAULT_PHRASES={'open':'открой чат','close':'закрой чат','new':'создай новый чат','previous':'открой предыдущий чат'}
 
 def write_private(path,value):
@@ -60,6 +66,10 @@ def validate(value):
     if 'password' in value:raise ValueError('Пароль SSH не сохраняется в настройках')
     if value.get('ssh_auth') not in (None,'password','empty-password'):raise ValueError('Неизвестный способ входа SSH')
     if value.get('mode') not in MODES:raise ValueError('Неизвестный режим')
+    if value.get('native_provider','chatgpt') not in ('chatgpt','openai') or value.get('native_provider','chatgpt')=='openai' and value['mode']!='native':
+        raise ValueError('Неизвестный голосовой сервис для выбранного режима')
+    if value.get('openai_model',OPENAI_MODELS[0]) not in OPENAI_MODELS:
+        raise ValueError('Неизвестная модель OpenAI Realtime')
     host=value.get('host','')
     if not isinstance(host,str) or not host or host.startswith('-') or re.search(r'\s|[\x00-\x1f]',host):raise ValueError('Некорректный SSH-адрес')
     if value.get('port') is not None and (not isinstance(value['port'],int) or not 1<=value['port']<=65535):raise ValueError('Некорректный SSH-порт')

@@ -3,6 +3,7 @@ from .ssh import Station
 from .firmware import MAIND,VQE,BUILDS,ARCHITECTURES,WARNING,classify
 from .dependencies import login_missing
 from .runtime import NATIVE
+from .state import uses_openai
 
 def windows_chromium():
     if sys.platform!='win32':return None
@@ -14,7 +15,8 @@ def inspect(config):
     script='id -u; uname -m; cat /proc/device-tree/compatible; printf "\\n"; sha256sum /system/vendor/quasar/maind /system/vendor/quasar/libs/libyandex_evil.so; df -Pk /data; for x in aplay base64 sha256sum ip; do command -v "$x" || true; done; command -v socat || command -v /data/opt/entware/bin/socat || true; printf "ALISA_FIRMWARE_VERSION="; head -c 256 /system/vendor/quasar/version_full 2>/dev/null || true'
     native=config['mode']=='native'
     if native:
-        session=f'{NATIVE}/state/web-session.json'
+        credential='openai-api.key' if uses_openai(config) else 'web-session.json'
+        session=f'{NATIVE}/state/{credential}'
         script+=f'; printf "\\n"; if [ -f {session} ] && [ -r {session} ] && [ -s {session} ]; then printf "ALISA_NATIVE_LOGIN_SAVED=1\\n"; fi'
     lines=s.text(script).replace('\x00',' ').splitlines()
     if len(lines)<3:raise RuntimeError('Колонка вернула неполный ответ SSH. Повторите проверку подключения.')
@@ -28,10 +30,10 @@ def inspect(config):
     saved_login=native and 'ALISA_NATIVE_LOGIN_SAVED=1' in lines
     if sys.platform=='win32':
         from .windows import missing as windows_missing
-        missing=windows_missing()
+        missing=windows_missing(require_browser=False) if uses_openai(config) else windows_missing()
     else:
         missing=['ssh'] if not shutil.which('ssh') else []
-        if not saved_login:
+        if not saved_login and not uses_openai(config):
             if not shutil.which('chromium'):missing.append('chromium')
             missing+=login_missing()
     if not native:

@@ -18,9 +18,15 @@ int main(int argc,char **argv){
                 {"audio_engine","Sonic PI"},{"audio_pipeline_revision",4},
 #endif
                 {"live_settings_revision",1},{"ice_stun_toggle_revision",1},{"voice_diagnostics_revision",2},
-                {"audio_probe_revision",1},{"pointer_bits",sizeof(void *)*8},
+                {"audio_probe_revision",1},{"openai_realtime_revision",1},{"pointer_bits",sizeof(void *)*8},
                 {"rss_kib",rss_kib()},{"opus",opus_get_version_string()},
                 {"curl",curl_version_info(CURLVERSION_NOW)->version}}.dump()<<"\n";return 0;
+        }
+        if (action == "openai-network-check") {
+            const auto status = realtime_network_status();
+            const bool reachable = status == 401 || status == 200 || status == 405;
+            std::cout << json{{"openai_http_status", status}, {"reachable", reachable}}.dump() << "\n";
+            return reachable ? 0 : 2;
         }
         if(action=="network-check"||action=="vpn-health"){
             json report={{"country",nullptr},{"voice_verified",false},{"chatgpt_http_status",nullptr}};
@@ -69,6 +75,8 @@ int main(int argc,char **argv){
         }
         if(action!="probe")throw std::runtime_error("unknown_action");
         CallOptions options;options.probe=true;options.device="null";
+        options.openai = uses_openai();
+        if (options.openai) options.voice = "marin";
         bool audio_probe=argc==6&&std::string_view(argv[4])=="--audio";
         if(argc>4&&!audio_probe)throw std::runtime_error("invalid_probe_arguments");
         if(argc>3){
@@ -92,7 +100,8 @@ int main(int argc,char **argv){
             options.parent_message_id.clear();
             options.voice_session_id.clear();
         }
-        auto auth=ensure_web_auth(state/"web-session.json");
+        auto auth=options.openai ? read_realtime_auth(state/"openai-api.key") :
+            ensure_web_auth(state/"web-session.json");
         auto call=std::make_shared<VoiceCall>(std::move(options));
         json result;
         try{result=call->run(auth);}
@@ -106,6 +115,10 @@ int main(int argc,char **argv){
                 "probe_pcm_frames_sent","probe_pcm_frames_expected","probe_answer_blocks",
                 "probe_reply_match","audible_blocks","alsa_underruns"})
                 if(result.contains(key))report[key]=result[key];
+            if (uses_openai()) {
+                for (const char *key : {"event_types", "interruptions"})
+                    if (result.contains(key)) report[key] = result[key];
+            }
             std::cout<<report.dump(2)<<"\n";return report.value("success",false)?0:2;
         }
         if(result.contains("identity")){write_json(state/"probe-conversation.json",result["identity"]);result.erase("identity");}

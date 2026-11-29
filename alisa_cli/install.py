@@ -1,6 +1,6 @@
 import hashlib,importlib.util,json,shlex,time
 from pathlib import Path
-from .state import ROOT,HOME,save,write_private
+from .state import ROOT,HOME,save,write_private,uses_openai
 from .ssh import Station
 from .doctor import require
 from .runtime import NATIVE,TOOLS,status,stop,start,apply_settings
@@ -94,7 +94,16 @@ def install(config,activate=True,dry_run=False):
                     saved[remote]=data.stdout if data.returncode==0 else None
                     if data.returncode==0:write_private(backup/hashlib.sha256(remote.encode()).hexdigest(),data.stdout)
         elif ui.interactive():ui.note('Все '+str(len(files))+' файлов клиента уже актуальны — копирование и перезапуск пропущены.','green')
-        if was_running and changed:
+        switch_provider = was_running and old_status.get('provider','chatgpt') != config.get('native_provider','chatgpt')
+        restart = was_running and (changed or switch_provider)
+        prior_env = None
+        if switch_provider:
+            from .realtime import BUSY
+            if old_status.get('phase') in BUSY:
+                raise RuntimeError('Сначала закройте голосовой чат.')
+        if switch_provider or uses_openai(config):
+            prior_env = s.run('cat '+NATIVE+'/runtime.env',check=False)
+        if restart:
             with ui.activity('Останавливаю клиент для обновления'):stop(config)
         try:
             if changed:
@@ -105,22 +114,27 @@ def install(config,activate=True,dry_run=False):
                         s.put(remote,data,0o700 if executable else 0o600)
             with ui.activity('Применяю настройки и проверяю клиент'):
                 apply_settings(config)
-                if was_running and not changed and old_status.get('led_style')!=config['led']:
+                if was_running and not restart and old_status.get('led_style')!=config['led']:
                     from .runtime import native_action
                     native_action(config,'led',config['led'])
                 info=json.loads(s.text(NATIVE+'/bin/alisa-standalone info'))
                 if info.get('audio_pipeline_revision')!=5:raise RuntimeError('Версия клиента после установки не совпала')
+                if uses_openai(config) and info.get('openai_realtime_revision')!=1:
+                    raise RuntimeError('В установленном комплекте нет клиента OpenAI Realtime.')
         except BaseException:
             for remote,data in saved.items():
                 if data is None:s.run('rm -f '+shlex.quote(remote),check=False)
                 else:s.put(remote,data,0o700 if remote.endswith(('.sh','.so')) or '/bin/' in remote else 0o600)
-            if was_running and changed:s.run(NATIVE+'/run.sh start',check=False)
+            if prior_env is not None:
+                if prior_env.returncode==0:s.put(NATIVE+'/runtime.env',prior_env.stdout)
+                else:s.run('rm -f '+NATIVE+'/runtime.env',check=False)
+            if restart:s.run(NATIVE+'/run.sh start',check=False)
             raise
     if config['mode']=='native':
         from .devices import bundle
         config['native_bundle']=bundle()
     config['installed']=True;save(config)
-    result={'mode':config['mode'],'installed':True,'started':bool(was_running and config['mode']=='native' and not changed)}
+    result={'mode':config['mode'],'installed':True,'started':bool(config['mode']=='native' and was_running and not restart)}
     if config['mode']=='native':
         result.update(files_updated=len(changed),files_unchanged=len(files)-len(changed))
         result['message']='Все файлы уже актуальны. Настройки применены; вход и чаты сохранены.' if not changed else 'Компоненты обновлены; вход и чаты сохранены.'

@@ -19,7 +19,7 @@ import zipfile
 from . import __version__, app_install, ui
 from .state import HOME, ROOT, load, write_private
 
-REPOSITORY = 'rison1337/Alisa-ChatGPT-voice-assistant'
+REPOSITORY = 'rus364/Alisa-ChatGPT-voice-assistant'
 API = 'https://api.github.com/repos/' + REPOSITORY + '/releases/latest'
 ASSETS = {'linux-x86_64': ('alisa-voice-linux.tar.gz', 'alisa-voice-linux'),
           'windows-amd64': ('alisa-voice-windows.zip', 'alisa-voice-windows')}
@@ -72,6 +72,8 @@ def request(url, limit, timeout):
         with urllib.request.urlopen(req, timeout=timeout) as response:
             data = response.read(limit + 1)
     except (OSError, urllib.error.URLError) as error:
+        if url == API and isinstance(error, urllib.error.HTTPError) and error.code == 404:
+            raise RuntimeError('В форке пока нет опубликованных стабильных релизов.') from None
         raise RuntimeError('Не удалось связаться с GitHub. Программа продолжит работать с текущей версией.') from error
     if len(data) > limit:
         raise RuntimeError('Ответ сервера обновлений превышает допустимый размер.')
@@ -95,7 +97,7 @@ def check(force=False):
     if not force:
         try:
             saved = json.loads(cache.read_text(encoding='utf-8'))
-            if saved['target'] == target and 0 <= time.time() - saved['checked_at'] < CACHE_SECONDS:
+            if saved.get('repository') == REPOSITORY and saved['target'] == target and 0 <= time.time() - saved['checked_at'] < CACHE_SECONDS:
                 value = saved['release']
                 # Cached content is validated below exactly like a fresh reply.
             else:
@@ -109,7 +111,7 @@ def check(force=False):
             value = json.loads(request(API, 1024 * 1024, 3))
         except (ValueError, UnicodeError) as error:
             raise RuntimeError('Не удалось прочитать сведения о новой версии.') from error
-        write_private(cache, {'target': target, 'checked_at': time.time(), 'release': value})
+        write_private(cache, {'repository': REPOSITORY, 'target': target, 'checked_at': time.time(), 'release': value})
     if not isinstance(value, dict) or value.get('draft') or value.get('prerelease'):
         raise RuntimeError('Сервер не вернул стабильный релиз.')
     tag = value.get('tag_name', '')

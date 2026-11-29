@@ -1,6 +1,7 @@
 """Country of the actual egress: station for native, Linux PC for bridge."""
 import ipaddress,json,re,shlex,subprocess,urllib.request
 from .ssh import Station
+from .state import uses_openai
 
 GEO='https://ipapi.co/json/'
 SOURCES=(GEO,'https://ipwho.is/')
@@ -28,6 +29,26 @@ def report(country=None,ip=None,message=None):
 def check(config):
     if config['mode']=='native':
         station=Station(config)
+        if uses_openai(config):
+            from .runtime import NATIVE, TOOLS
+            command = NATIVE + '/bin/alisa-standalone openai-network-check'
+            if config['vpn'].get('enabled'):
+                if station.run(TOOLS+'/vpn.sh ready',check=False).returncode:
+                    return report(message='VLESS выключен. Запустите его и повторите проверку.')
+                command = ('env ALISA_VPN_REQUIRED=1 ALISA_PROXY_URL=socks5h://127.0.0.1:18081 '
+                           'LD_PRELOAD=' + TOOLS + '/mark.so ' + command)
+            result = station.run(command, check=False, timeout=15)
+            try:
+                probe = json.loads(result.stdout)
+            except ValueError:
+                probe = {}
+            if probe.get('reachable'):
+                return {'network_status':'OpenAI API доступен', 'openai_http_status':probe['openai_http_status']}
+            if 'openai_http_status' in probe:
+                return {'network_status':'OpenAI API отклонил проверку', 'openai_http_status':probe['openai_http_status']}
+            if probe.get('error') in ('openai_transport_failed','openai_proxy_required'):
+                return report(message='Не удалось связаться с OpenAI API с колонки.')
+            return report(message='Проверка OpenAI API доступна после установки нового клиента.')
         command='wget -q -T 8 -O - '+shlex.quote(STATION_GEO)
         if config['vpn'].get('enabled'):
             if station.run('/data/opt/alisa-cli/vpn.sh status',check=False).returncode:

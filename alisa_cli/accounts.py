@@ -1,6 +1,6 @@
 import contextlib,hashlib,json,os,shutil,signal,socket,subprocess,sys,time
 from pathlib import Path
-from .state import HOME,ROOT,write_private
+from .state import HOME,ROOT,write_private,uses_openai
 from .ssh import Station
 from .runtime import NATIVE,TOOLS,stop,status,bridge_env
 from .login_browser import close_profile,open_window,SignInWatcher
@@ -35,7 +35,12 @@ def install_session(config,candidate,destination):
         from .runtime import start
         start(config)
 
-def login(config,change=False):
+def login(config,change=False,key_file=None):
+    if uses_openai(config):
+        from . import realtime
+        return realtime.login(config,key_file)
+    if key_file is not None:
+        raise ValueError('--api-key-file используется в режиме OpenAI API')
     require_login_tools()
     native=config['mode']=='native';folder=HOME/config['mode']
     profile=folder/'browser-profile' if native else HOME/'bridge/runtime/browser-profile'
@@ -96,6 +101,9 @@ def login(config,change=False):
             start(config)
 
 def logout(config):
+    if uses_openai(config):
+        from . import realtime
+        return realtime.logout(config)
     native=config['mode']=='native'
     if native:
         station=Station(config);was_running=status(config).get('agent_connected',False)

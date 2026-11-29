@@ -1,5 +1,5 @@
 import json,os,shlex,subprocess,sys,time
-from .state import HOME,ROOT,load,save,write_private,command_file
+from .state import HOME,ROOT,load,save,write_private,command_file,uses_openai,OPENAI_MODELS
 from .ssh import Station,check_result
 from .errors import PublicError
 from .firmware import supports_lighting
@@ -60,6 +60,9 @@ def status(config):
 def native_environment(config):
     style=config['led'] if supports_lighting(config.get('model')) else 'off'
     lines=['export ALISA_LED_STYLE='+shlex.quote(style)]
+    if uses_openai(config):
+        lines += ['export ALISA_VOICE_PROVIDER=openai',
+                  'export ALISA_OPENAI_MODEL='+shlex.quote(config.get('openai_model',OPENAI_MODELS[0]))]
     if config.get('model')=='bergamot':lines.append('export ALISA_MINI3_CLOCK_EYES=1')
     if config.get('model')=='cucumber':
         if config.get('midi_eyes',False):lines.append('export ALISA_MIDI_EYES=1')
@@ -163,6 +166,12 @@ def start(config,foreground=False):
         # Refuse to steal another owner's profile, including the former public bridge.
         active=s.text('for p in $(pidof quasar_launcher2 2>/dev/null || true); do tr "\\000" " " < /proc/$p/cmdline; done')
         if '/data/opt/alice-voice/' in active:raise RuntimeError('Сначала остановите мост: alisa bridge stop')
+        if uses_openai(config):
+            from .realtime import require_client
+            require_client(s)
+            current = status(config)
+            if current.get('agent_connected') and current.get('provider') != 'openai':
+                raise RuntimeError('Сначала остановите текущий нативный клиент или смените сервис через alisa native provider.')
         if config.get('disable_stun',False):
             info=json.loads(s.text(NATIVE+'/bin/alisa-standalone info'))
             if info.get('ice_stun_toggle_revision')!=1:
@@ -172,7 +181,11 @@ def start(config,foreground=False):
         apply_settings(config);s.run(NATIVE+'/run.sh start')
         for _ in range(80):
             result=status(config)
-            if result.get('agent_connected'):return result
+            if result.get('agent_connected'):
+                expected = config.get('native_provider','chatgpt')
+                if result.get('provider','chatgpt') != expected:
+                    raise RuntimeError('Запущен другой голосовой сервис. Остановите клиент и запустите выбранный режим.')
+                return result
             time.sleep(.5)
         raise RuntimeError('Нативный режим не запустился; штатная Алиса должна восстановиться автоматически')
     if sys.platform!='linux':raise RuntimeError('Браузерный мост Windows — следующий этап, текущая версия работает в Linux')

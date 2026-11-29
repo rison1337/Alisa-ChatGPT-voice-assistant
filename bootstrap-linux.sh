@@ -22,7 +22,7 @@ def main():
         if args.archive:
             archive=args.archive.resolve();checksum=Path(str(archive)+'.sha256').read_text()
         else:
-            base='https://github.com/rison1337/Alisa-ChatGPT-voice-assistant/releases/latest/download/'
+            base='https://github.com/rus364/Alisa-ChatGPT-voice-assistant/releases/latest/download/'
             archive=temporary/'alisa-voice-linux.tar.gz'
             def download(name,destination,limit):
                 request=urllib.request.Request(base+name,headers={'User-Agent':'Alisa-Voice-Installer'})
