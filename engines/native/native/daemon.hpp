@@ -92,6 +92,10 @@ class VoiceDaemon {
                 auto call_generation=request.value("_generation",0UL);
                 options.connected=[this,call_generation]{std::lock_guard<std::mutex> lock(mutex);
                     if(call_generation==generation&&!stopping&&!ending)phase="active";};
+                if (live) options.idle_closing=[this,call_generation]{
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (call_generation==generation) phase="stopping";
+                };
                 if (!openai)
                     options.update=[this,id,account](const json &values){settings.update(id,values,account);};
                 active=std::make_shared<VoiceCall>(options);
@@ -215,7 +219,8 @@ public:
         if(action=="rename"){settings.rename(request.value("chat_id",std::string()),request.value("title",std::string()));return {{"ok",true}};}
         if(action!="open"&&action!="new"&&action!="close"&&action!="previous"&&action!="select")throw std::runtime_error("unknown_action");
         std::lock_guard<std::mutex> lock(mutex);
-        if(action=="open"&&(phase=="connecting"||phase=="active"))return {{"ok",true},{"already_open",true}};
+        if(action=="open"&&(phase=="connecting"||
+           (phase=="active"&&!(live&&call&&call->closing()))))return {{"ok",true},{"already_open",true}};
         if(action=="select"&&request.value("chat_id",std::string()).empty())throw std::runtime_error("missing_chat");
         if(call)call->stop();
         preparing_cancel=true;++generation;

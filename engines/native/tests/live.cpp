@@ -11,6 +11,40 @@ int main() {
     assert(session["delegation"]["responses"]["tools"][0]["type"]=="web_search");
     assert(!create_live_session("gpt-live-1.1","brise","",history).contains("delegation"));
 
+    using std::chrono::seconds;
+    const auto begin=Clock::time_point{}+seconds(1);
+    LiveInactivity idle;
+    assert(!idle.expired(begin+seconds(200),false,false));
+    idle.activity(begin);
+    assert(!idle.expired(begin+seconds(119),false,false));
+    assert(idle.expired(begin+seconds(120),false,false));
+
+    LiveInactivity busy;
+    busy.activity(begin);
+    assert(!busy.expired(begin+seconds(120),true,false));
+    assert(!busy.expired(begin+seconds(239),false,false));
+    busy.activity(begin+seconds(239));
+    assert(!busy.expired(begin+seconds(358),false,false));
+    assert(busy.expired(begin+seconds(359),false,false));
+
+    LiveInactivity noise;
+    noise.activity(begin);
+    assert(!noise.expired(begin+seconds(120),false,true));
+    assert(!noise.expired(begin+seconds(127),false,true));
+    assert(noise.expired(begin+seconds(128),false,true));
+
+    LiveInactivity transient_noise;
+    transient_noise.activity(begin);
+    assert(!transient_noise.expired(begin+seconds(120),false,true));
+    assert(!transient_noise.expired(begin+seconds(122),false,false));
+    assert(transient_noise.expired(begin+seconds(123),false,false));
+
+    LiveInactivity confirmed_speech;
+    confirmed_speech.activity(begin);
+    assert(!confirmed_speech.expired(begin+seconds(120),false,true));
+    confirmed_speech.activity(begin+seconds(121));
+    assert(!confirmed_speech.expired(begin+seconds(128),false,false));
+
     LiveTranscript transcript;
     transcript.append(false,{{"delta","Вопрос"},{"start_ms",100},{"end_ms",310}});
     transcript.append(true,{{"delta","Угу"},{"start_ms",240},{"end_ms",350}});
@@ -28,7 +62,8 @@ int main() {
     LiveWebSearch search;
     const auto event = [&](json nested) {search.receive({{"delegation_id","task"},{"event",std::move(nested)}});};
     event({{"type","response.created"}});
-    assert(search.status()["pending"]==true);
+    assert(search.status()["pending"]==true && search.pending(Clock::now()));
+    assert(!search.pending(Clock::now()+std::chrono::minutes(2)));
     event({{"type","response.output_item.done"},{"item",{{"type","web_search_call"},{"status","completed"}}}});
     const json url = {{"type","url_citation"},{"url","https://science.nasa.gov/mars/facts/"},
                       {"title","NASA"},{"end_index",11}};
@@ -36,7 +71,7 @@ int main() {
     event({{"type","response.output_item.done"},{"item",{{"type","message"},{"content",json::array({text})}}}});
     event({{"type","response.completed"},{"response",{{"id","backend"}}}});
     const auto completed=search.status();
-    assert(completed["pending"]==false && completed["completed"]==1);
+    assert(completed["pending"]==false && completed["completed"]==1 && !search.pending(Clock::now()));
     assert(completed["last_result"]["sources"][0]["url"]==url["url"]);
     event({{"type","response.created"}});
     event({{"type","response.output_item.done"},{"item",{{"type","message"},{"content",std::string(33*1024,'a')}}}});

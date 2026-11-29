@@ -6,6 +6,7 @@
 #include "playout.hpp"
 #ifdef ALISA_USE_NETEQ
 #include "neteq_c.h"
+#include "webrtc_vad.h"
 #else
 #include "tempo.hpp"
 #endif
@@ -41,6 +42,7 @@ struct CallOptions {
 #endif
     std::function<void(const json &)> update;
     std::function<void()> connected;
+    std::function<void()> idle_closing;
 };
 
 class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
@@ -66,6 +68,8 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
     RealtimeWebSearch web_search;
     LiveTranscript live_transcript;
     LiveWebSearch live_search;
+    LiveInactivity live_inactivity;
+    bool live_idle_timeout=false;
     std::atomic<bool> live_started{false}, live_closed{false};
     Clock::time_point live_check_until{};
     std::string live_check_id,live_check_caption;
@@ -256,7 +260,11 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
             changed.notify_all();
         } else if (kind=="session.input_transcript.delta" || kind=="session.output_transcript.delta") {
             const bool assistant=kind=="session.output_transcript.delta";
-            const bool checking=Clock::now()<live_check_until;
+            const auto now=Clock::now();
+            const auto delta=event.find("delta");
+            if (delta!=event.end() && delta->is_string() && !delta->get_ref<const std::string &>().empty())
+                live_inactivity.activity(now);
+            const bool checking=now<live_check_until;
             if (!options.probe && (!checking || !assistant)) live_transcript.append(assistant,event);
             if (assistant) {
                 assistant_seen=true;
@@ -413,7 +421,14 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
         pc->onStateChange([weak](rtc::PeerConnection::State state){
             if(auto self=weak.lock()){
                 self->peer_state=state;
-                if(state==rtc::PeerConnection::State::Failed||state==rtc::PeerConnection::State::Closed){self->failed=true;self->changed.notify_all();}
+                using State=rtc::PeerConnection::State;
+                if(state==State::Failed||state==State::Closed){
+                    // Teardown of a Live call must not invalidate a confirmed close.
+                    if (!self->options.live ||
+                        (!self->live_closed && !(state==State::Closed && self->stop_requested)))
+                        self->failed=true;
+                    self->changed.notify_all();
+                }
             }
         });
         pc->onIceStateChange([weak](rtc::PeerConnection::IceState state){
@@ -478,12 +493,14 @@ public:
         accept_updates=false;
     }
     bool speaking()const{return is_speaking;}
+    bool closing()const{return stop_requested;}
     void check() {
         if (options.live) {
             auto event=live_instruction("Произнеси сейчас только следующие слова: автономный режим готов.");
             event["event_id"]=random_id();
             {
                 std::lock_guard<std::mutex> lock(mutex);
+                if (stop_requested) throw std::runtime_error("voice_not_connected");
                 live_check_until=Clock::now()+std::chrono::seconds(10);
                 live_check_id=event["event_id"];
                 live_check_caption.clear();
@@ -590,6 +607,8 @@ public:
         if (!options.search_model.empty()) result["web_search"] = options.live ? live_search.status() : web_search.status();
         if (options.live) {
             result["live"]={{"session_started",live_started.load()},{"session_closed",live_closed.load()}};
+            if (!options.probe) result["live"]["idle_timeout_s"]=LiveInactivity::timeout.count();
+            if (live_idle_timeout) result["live"]["close_reason"]="idle_timeout";
             if (options.probe) result["live"]["overlap_blocks"]=live_overlap_blocks;
             if (!live_check_id.empty()) {
                 result["live"]["check_matched"]=live_check_match;
@@ -703,8 +722,17 @@ public:
             std::lock_guard<std::mutex> lock(mutex);
             if(!server_state.can_start_audio(failed||stop_requested||stopping))
                 throw std::runtime_error(server_state.error.empty()?"call_cancelled":server_state.error);
+            if (options.live) live_inactivity.activity(Clock::now());
             if(options.connected)options.connected();
         }
+        const bool watch_live_idle=options.live&&!options.probe;
+#ifdef ALISA_USE_NETEQ
+        // Use voice detection on the same 20 ms PCM frames sent to Live.
+        std::unique_ptr<VadInst,decltype(&WebRtcVad_Free)> live_vad(
+            watch_live_idle?WebRtcVad_Create():nullptr,WebRtcVad_Free);
+        if (live_vad && (WebRtcVad_Init(live_vad.get())!=0 || WebRtcVad_set_mode(live_vad.get(),2)!=0))
+            live_vad.reset();
+#endif
         auto start=Clock::now(),tick=start;
         bool asked=false;bool starving=false;
 #ifndef ALISA_USE_NETEQ
@@ -850,6 +878,27 @@ public:
             alsa_underruns=output.underruns;
             unsigned int write_us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-write_start).count();
             max_write_us=std::max(max_write_us.load(),write_us);
+            if (watch_live_idle) {
+                bool mic_speech;
+#ifdef ALISA_USE_NETEQ
+                if (live_vad) mic_speech=WebRtcVad_Process(live_vad.get(),16000,in,320)==1;
+                else
+#endif
+                    mic_speech=std::any_of(std::begin(in),std::end(in),
+                        [](int16_t sample){return std::abs(int(sample))>512;});
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    const auto now=Clock::now();
+                    if (!failed && !stopping && live_inactivity.expired(
+                            now,is_speaking||live_search.pending(now)||now<live_check_until,mic_speech) &&
+                        !stop_requested.exchange(true))
+                        live_idle_timeout=true;
+                }
+                if (live_idle_timeout) {
+                    if (options.idle_closing) options.idle_closing();
+                    break;
+                }
+            }
             if(options.probe){
                 // Wait beyond the complete reply so the server can persist the
                 // final parent, rather than closing on the first audio chunk.

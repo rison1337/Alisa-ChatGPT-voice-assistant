@@ -69,6 +69,26 @@ inline json live_instruction(const std::string &text) {
     return {{"type", "session.instructions.append"}, {"delegation_id", nullptr}, {"content", text}};
 }
 
+class LiveInactivity {
+    Clock::time_point last_activity{};
+    Clock::time_point last_mic_speech{};
+public:
+    static constexpr auto timeout = std::chrono::seconds(120);
+
+    void activity(Clock::time_point now) { last_activity=now; }
+
+    bool expired(Clock::time_point now, bool busy, bool mic_speech) {
+        if (busy) activity(now);
+        if (mic_speech) last_mic_speech=now;
+        // Give speech at the deadline time to reach the Live transcript.
+        // The local detector alone cannot keep a call open on room noise.
+        const bool waiting_for_transcript=last_mic_speech!=Clock::time_point{} &&
+            now-last_mic_speech<std::chrono::seconds(3) &&
+            now-last_activity<timeout+std::chrono::seconds(8);
+        return last_activity!=Clock::time_point{} && now-last_activity>=timeout && !waiting_for_transcript;
+    }
+};
+
 // Live transcripts have time intervals but no completed-turn event. Keep recent
 // fragments per speaker without splitting a user's sentence at a backchannel.
 class LiveTranscript {
@@ -178,11 +198,13 @@ public:
         }
     }
 
-    json status() const {
-        const auto now=Clock::now();
-        const bool pending=std::any_of(items.begin(), items.end(),
+    bool pending(Clock::time_point now) const {
+        return std::any_of(items.begin(), items.end(),
             [now](const auto &item) {return item.second.expires>now;});
-        json result={{"pending",pending},{"completed",completed},{"failed",failed},{"cancelled",cancelled}};
+    }
+
+    json status() const {
+        json result={{"pending",pending(Clock::now())},{"completed",completed},{"failed",failed},{"cancelled",cancelled}};
         if (!last_result.is_null()) result["last_result"]=last_result;
         if (!last_error.empty()) result["last_error"]=last_error;
         return result;
