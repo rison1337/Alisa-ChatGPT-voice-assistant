@@ -108,6 +108,20 @@ class ReleaseOffer(unittest.TestCase):
             self.assertEqual(request.call_count, 1)
             station.assert_not_called()
 
+    def test_check_refreshes_a_cached_release_from_another_repository(self):
+        original = updates.REPOSITORY
+        with tempfile.TemporaryDirectory() as folder, patch.object(updates, 'HOME', Path(folder)), \
+             patch.object(updates, 'target_platform', return_value='linux-x86_64'), \
+             patch.object(updates, 'request') as request:
+            with patch.object(updates, 'REPOSITORY', 'example/foreign-fork'):
+                request.return_value = json.dumps(self.release()).encode()
+                self.assertTrue(updates.check(force=True)['available'])
+            request.return_value = json.dumps(self.release()).encode()
+            result = updates.check()
+            self.assertTrue(result['available'])
+            self.assertTrue(result['urls'][result['asset']].startswith('https://github.com/' + original + '/'))
+            self.assertEqual(request.call_count, 2)
+
     def test_bad_release_url_or_missing_platform_asset_never_offers_install(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(updates, 'HOME', Path(folder)), \
              patch.object(updates, 'target_platform', return_value='linux-x86_64'):

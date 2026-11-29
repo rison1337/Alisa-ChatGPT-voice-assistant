@@ -3,13 +3,16 @@
 Выберите **Нативный → OpenAI Realtime API** в мастере. Если нативный клиент уже установлен, обновите компоненты, закройте разговор и выберите **Настройки → Сервис → OpenAI Realtime API**.
 
 ```bash
+alisa native install components
 alisa native provider openai
 alisa native login
 alisa native start
 alisa native verify
 ```
 
-Ключ можно передать из файла через `alisa native login --api-key-file ПУТЬ`. Установщик передаёт ключ по SSH и сохраняет его с правами `0600` на колонке. Команда `alisa native logout` удаляет этот ключ. Контекст разговоров и вход ChatGPT Voice сохраняются.
+Создайте [ключ проекта OpenAI](https://platform.openai.com/api-keys) с доступом к выбранным моделям. Вставьте его в скрытое поле мастера, в **Ключ OpenAI API → Указать или заменить ключ** или после `alisa native login`. Если ключ уже сохранён для GPT-Live, его можно использовать повторно.
+
+Импорт из файла — `alisa native login --api-key-file ПУТЬ`. CLI передаёт ключ по SSH и сохраняет его на колонке с правами `0600`. Команда `alisa native logout` удаляет общий ключ Realtime и GPT-Live. Контекст разговоров и вход ChatGPT Voice сохраняются.
 
 Голосовая модель по умолчанию — `gpt-realtime-2.1-mini`. Другую модель с поддержкой голосового Realtime API можно указать в настройках сервиса или через `--model`:
 

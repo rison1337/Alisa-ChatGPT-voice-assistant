@@ -1,5 +1,7 @@
 """The native API mode shares the runtime and keeps browser credentials separate."""
+import getpass
 import tempfile
+import warnings
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -108,6 +110,18 @@ class RealtimeProviderTests(unittest.TestCase):
                 realtime.configure(config, 'chatgpt')
         station.return_value.put.assert_not_called()
         stop.assert_not_called()
+
+    def test_api_key_prompt_refuses_to_echo_input(self):
+        def unavailable(*args):
+            warnings.warn('cannot disable echo', getpass.GetPassWarning)
+            self.fail('must not read from an echoing terminal')
+
+        with patch.object(realtime.ui, 'interactive', return_value=False), \
+             patch.object(getpass, 'getpass', side_effect=unavailable), \
+             patch.object(realtime, 'Station') as station:
+            with self.assertRaisesRegex(ValueError, '--api-key-file'):
+                realtime.login(configuration('openai-live'))
+        station.assert_not_called()
 
     def test_key_file_is_sent_only_as_private_station_file(self):
         config = configuration()

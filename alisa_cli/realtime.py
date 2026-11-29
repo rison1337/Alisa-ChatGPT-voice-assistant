@@ -1,6 +1,8 @@
 """OpenAI Realtime settings and private key management for the native client."""
+import getpass
 import json
 import re
+import warnings
 from pathlib import Path
 
 from . import runtime, ui
@@ -87,7 +89,12 @@ def configure(config, provider, model=None, *, web_search=None, search_model=Non
 
 def login(config, key_file=None):
     if key_file is None:
-        key = ui.secret('Ключ проекта OpenAI API')
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', getpass.GetPassWarning)
+                key = ui.secret('Вставьте ключ проекта OpenAI API (ввод скрыт)')
+        except getpass.GetPassWarning:
+            raise ValueError('Откройте терминал для скрытого ввода или используйте --api-key-file ПУТЬ.') from None
     else:
         with Path(key_file).expanduser().open('rb') as stream:
             raw = stream.read(1025)

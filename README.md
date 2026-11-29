@@ -49,20 +49,23 @@ https://github.com/user-attachments/assets/222b4d58-75bb-4ee6-bbb1-db9dd40330e0
 
 ## Установка
 
-Чтобы испытать режим OpenAI API из ветки разработки, клонируйте форк и запустите установщик:
+Откройте терминал Linux:
 
 ```bash
-git clone --branch openai-realtime https://github.com/rus364/Alisa-ChatGPT-voice-assistant.git
-cd Alisa-ChatGPT-voice-assistant
-./install-linux.sh
-alisa
+curl -fsSL https://raw.githubusercontent.com/rison1337/Alisa-ChatGPT-voice-assistant/main/bootstrap-linux.sh | sh
 ```
 
-В нативном режиме мастер предложит выбрать ChatGPT Voice, OpenAI Realtime API или GPT-Live API, проверит колонку и даст указать ключ API либо войти в ChatGPT. После настройки компьютер можно выключить.
+Команда скачает готовый [Linux-релиз](https://github.com/rison1337/Alisa-ChatGPT-voice-assistant/releases/latest), проверит пакет и откроет мастер. Для установки CLI достаточно Python и доступа к GitHub. Установка из клонированного репозитория: `./install-linux.sh && ~/.local/bin/alisa`.
+
+Мастер сам проведёт по шагам: режим → IP, порт и пароль SSH → проверка колонки и сети → настройки → установка → вход для выбранного сервиса → голосовой тест. Параметры подключения запоминаются после успешной проверки; пароль SSH не сохраняется.
+
+В версии с поддержкой OpenAI API мастер нативного режима предлагает выбрать **ChatGPT Voice**, **OpenAI Realtime API** или **GPT-Live API**. Для ChatGPT Voice откроется отдельное окно браузера. Для API-сервиса вставьте ключ проекта в скрытое поле. После настройки нативного режима компьютер можно выключить.
+
+Функции, которые ещё не вошли в релиз, можно попробовать из выбранной ветки командой `./install-linux.sh && ~/.local/bin/alisa`. На уже установленной колонке сначала закройте голосовой чат, обновите её компоненты и выберите сервис в **Настройки → Сервис**.
 
 Установщик предлагает необходимые пакеты через pacman, apt-get или dnf. Полный живой прогон выполнен на CachyOS; остальные дистрибутивы пока не прошли такой же прогон. Подробности установки и ограничения Chromium: [инструкция Linux](docs/linux-install.md).
 
-Для Windows x64 соберите [пакет из выбранной ветки](docs/development.md#установочный-пакет). Когда ZIP опубликован в [релизах форка](https://github.com/rus364/Alisa-ChatGPT-voice-assistant/releases), его можно скачать, распаковать и запустить `START-WINDOWS.cmd`. Права администратора для приложения не нужны. Python и библиотеки находятся в комплекте. В мастере укажите IP, порт и пароль SSH колонки. Вход в ChatGPT Voice откроется в браузере. Для Realtime и GPT-Live мастер запросит ключ API.
+В Windows скачайте [ZIP последнего релиза](https://github.com/rison1337/Alisa-ChatGPT-voice-assistant/releases/latest/download/alisa-voice-windows.zip), распакуйте папку целиком и запустите `START-WINDOWS.cmd`. Права администратора для приложения не нужны. Python и библиотеки находятся в комплекте. В мастере укажите IP, порт и пароль SSH колонки. Подготовьте данные для выбранного голосового сервиса.
 
 ## Обновления
 
