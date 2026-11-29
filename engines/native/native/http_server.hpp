@@ -18,13 +18,33 @@ inline const char *control_page=R"HTML(<!doctype html><html lang="ru"><meta char
 <label for="chat">Разговор</label><select id="chat"></select><div class="row"><button onclick="sendCommand('select',{chat_id:byId('chat').value})">Открыть выбранный</button><button class="secondary" onclick="sendCommand('previous')">Предыдущий чат</button></div>
 <label for="title">Название выбранного разговора</label><input id="title" maxlength="60"><button class="secondary" onclick="sendCommand('rename',{chat_id:byId('chat').value,title:byId('title').value})">Сохранить название</button></section>
 <section><label for="voice">Голос</label><select id="voice"><option value="fathom">Arbor</option><option value="breeze">Breeze</option><option value="cove">Cove</option><option value="ember">Ember</option><option value="juniper">Juniper</option><option value="maple">Maple</option><option value="glimmer">Sol</option><option value="orbit">Spruce</option><option value="vale">Vale</option></select><button onclick="sendCommand('voice',{voice:byId('voice').value})">Сохранить голос</button><p><small>Новый голос применяется при следующем открытии разговора. Выбор сохраняется после выключения.</small></p><p id="account"></p></section>
+<section id="webSearch" hidden><p id="webAnswer"></p></section>
 <p id="error" class="error"></p><small id="memory"></small><details><summary>Диагностика</summary><pre id="debug"></pre></details></main>
-<script>const byId=id=>document.getElementById(id);let lastChats='',lastVoice='',lastSelected='',lastProvider='';
+<script>const byId=id=>document.getElementById(id);let lastChats='',lastVoice='',lastSelected='',lastProvider='',lastSearch='';
 const chatgptVoices=[...byId('voice').options].map(o=>[o.value,o.textContent]);
 const openaiVoices=['alloy','ash','ballad','coral','echo','sage','shimmer','verse','marin','cedar'];
+function renderSearch(search){
+  const stamp=JSON.stringify(search||null);if(stamp===lastSearch)return;lastSearch=stamp;
+  const result=search?.last_result, panel=byId('webSearch'), answer=byId('webAnswer');
+  panel.hidden=!search?.pending&&!result;answer.replaceChildren();
+  if(search?.pending){answer.textContent='Ищу в интернете…';return}
+  if(!result)return;
+  const chars=[...result.answer];let cursor=0;
+  const sources=[...result.sources].sort((a,b)=>a.end_index-b.end_index);
+  for(const source of sources){
+    try{
+      const url=new URL(source.url);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)continue;
+      const end=Math.min(chars.length,Math.max(cursor,source.end_index));
+      const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';
+      link.textContent='['+source.title+']';
+      answer.append(chars.slice(cursor,end).join(''),' ',link,' ');cursor=end;
+    }catch(_){}
+  }
+  answer.append(chars.slice(cursor).join(''));
+}
 async function pair(){let r=await fetch('/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:byId('pin').value})});if(!r.ok)byId('pairError').textContent='Код не подошёл. Проверьте код и повторите позже.';else{byId('pin').value='';await update()}}
 async function sendCommand(action,extra={}){let r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});byId('error').textContent=r.ok?'':'Не удалось выполнить команду.';await update()}
-async function update(){try{let r=await fetch('/api/status');byId('pair').hidden=r.status!==401;byId('panel').hidden=!r.ok;if(!r.ok){byId('phase').textContent='Нужно сопряжение';return}let s=await r.json();let provider=s.provider==='openai'?'OpenAI Realtime':'ChatGPT';let names={idle:'Обычная Алиса',connecting:'Подключаем '+provider+'…',active:'Разговор с '+provider,stopping:'Возвращаем Алису…'};byId('phase').textContent=names[s.phase]||s.phase;
+async function update(){try{let r=await fetch('/api/status');byId('pair').hidden=r.status!==401;byId('panel').hidden=!r.ok;if(!r.ok){byId('phase').textContent='Нужно сопряжение';return}let s=await r.json();renderSearch(s.audio?.web_search||s.last_call?.web_search);let provider=s.provider==='openai'?'OpenAI Realtime':'ChatGPT';let names={idle:'Обычная Алиса',connecting:'Подключаем '+provider+'…',active:'Разговор с '+provider,stopping:'Возвращаем Алису…'};byId('phase').textContent=names[s.phase]||s.phase;
 if(provider!==lastProvider){lastProvider=provider;lastVoice='';let voices=s.provider==='openai'?openaiVoices.map(v=>[v,v]):chatgptVoices;byId('voice').replaceChildren(...voices.map(([value,label])=>new Option(label,value)))}
 byId('account').textContent=s.provider==='openai'?(s.login_saved?'Ключ OpenAI API сохранён на Станции.':'Укажите ключ через alisa native login.'):(s.login_saved?'Вход в ChatGPT сохранён на Станции.':'Нужен первоначальный вход в ChatGPT.');
 let chats=JSON.stringify(s.settings.chats.map(c=>[c.id,c.title,c.confirmed]));if(chats!==lastChats){let choice=byId('chat').value;lastChats=chats;byId('chat').replaceChildren(...s.settings.chats.map(c=>{let o=document.createElement('option');o.value=c.id;o.textContent=c.title+(c.confirmed?'':' · ещё не подключён');return o}));byId('chat').value=s.settings.chats.some(c=>c.id===choice)?choice:s.settings.selected}if(s.settings.selected!==lastSelected){lastSelected=s.settings.selected;byId('chat').value=lastSelected}

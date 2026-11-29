@@ -1,7 +1,7 @@
 #pragma once
 #include "common.hpp"
 #include "web_auth.hpp"
-#include "realtime.hpp"
+#include "realtime_search.hpp"
 #include "alsa.hpp"
 #include "playout.hpp"
 #ifdef ALISA_USE_NETEQ
@@ -62,6 +62,8 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
     std::string caption_role,probe_caption;
     VoiceServerState server_state;
     RealtimeHistory realtime_history;
+    RealtimeWebSearch web_search;
+    unsigned int realtime_response_turn = 0;
     std::string realtime_response, realtime_output, diagnostic_response;
     bool realtime_cut = false;
     std::atomic<rtc::PeerConnection::State> peer_state{rtc::PeerConnection::State::New};
@@ -158,6 +160,7 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
         if (kind.size() <= 96 && event_types.size() < 64) ++event_types[kind];
 
         if (kind == "input_audio_buffer.speech_started") {
+            web_search.cancel();
             if (!realtime_response.empty() || !realtime_output.empty() || is_speaking)
                 discard_realtime_output();
         } else if (kind == "output_audio_buffer.started") {
@@ -180,6 +183,7 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
         } else if (kind == "response.created") {
             const auto &created = event.at("response");
             realtime_response = created.value("id", std::string());
+            realtime_response_turn = web_search.current_turn();
             const auto metadata = created.find("metadata");
             if (metadata != created.end() && metadata->is_object() && metadata->value("purpose", "") == std::string("diagnostic"))
                 diagnostic_response = realtime_response;
@@ -199,7 +203,10 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
         } else if (kind == "response.done") {
             const auto &result = event.at("response");
             const auto id = result.value("id", std::string());
-            if (realtime_response == id) realtime_response.clear();
+            if (realtime_response == id) {
+                realtime_response.clear();
+                web_search.enqueue(result, realtime_response_turn);
+            }
             const auto status = result.value("status", std::string());
             if (status != "completed") realtime_history.cleared(id);
             if (status == "failed") server_state.error = "openai_response_failed";
@@ -381,7 +388,13 @@ public:
         neteq.reset(alisa_neteq_create(80,600,-1));if(!neteq)throw std::runtime_error("neteq_init_failed");
 #endif
     }
-    void stop(){stop_requested=true;changed.notify_all();std::lock_guard<std::mutex> lock(callback_mutex);accept_updates=false;}
+    void stop(){
+        stop_requested=true;
+        if (options.openai) web_search.cancel();
+        changed.notify_all();
+        std::lock_guard<std::mutex> lock(callback_mutex);
+        accept_updates=false;
+    }
     bool speaking()const{return is_speaking;}
     void check() {
         if (!options.openai) {
@@ -392,6 +405,7 @@ public:
         dc->send(json{{"type", "response.create"}, {"response", {
             {"conversation", "none"},
             {"metadata", {{"purpose", "diagnostic"}}},
+            {"tool_choice", "none"},
             {"instructions", "Произнеси только: автономный режим готов."}
         }}}.dump());
     }
@@ -401,6 +415,7 @@ public:
     }
     void interrupt(){
         if (options.openai) {
+            web_search.cancel();
             std::string response;
             bool playing;
             {
@@ -456,6 +471,7 @@ public:
             result["probe_pcm_frames_expected"]=(options.probe_pcm.size()+319)/320;
             if(!options.probe_pcm.empty())result["probe_answer_blocks"]=probe_answer_blocks.load();
         }
+        if (options.openai) result["web_search"] = web_search.status();
         result["connection"]={{"ice_state",ice_name(ice_state.load())},{"peer_state",peer_name(peer_state.load())},
             {"gathered",gathered.load()},{"data_channel_open",channel_open.load()}};
         if(options.probe)result["rtp_timing"]=playout.timing();
@@ -569,6 +585,11 @@ public:
         auto last_speech=Clock::time_point::min(),mute_check=Clock::time_point::min();float gain=1.995262f;unsigned int silence=0;
         bool microphone_allowed=false;
         while(!stop_requested&&!stopping&&!failed){
+            if (options.openai && dc->isOpen()) {
+                web_search.poll(auth, [this](const json &event) {
+                    if (!stop_requested && dc->isOpen()) dc->send(event.dump());
+                });
+            }
             if(flush_output.exchange(false)){
                 if (options.openai) output.discard();
                 std::lock_guard<std::mutex> lock(mutex);playout.clear();starving=false;
