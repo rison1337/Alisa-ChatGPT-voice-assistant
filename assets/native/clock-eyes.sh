@@ -84,8 +84,11 @@ is_clock() {
         case "$pattern" in ''|ABCDEF|BC|ABDEG|ABCDG|BCFG|ACDFG|ACDEFG|ABC|ABCDEFG|ABCDFG) :;; *) return 1;; esac
         digit=$((digit + 1))
     done
-    # DH DM DL DEGREE: no extra symbols on a normal time frame.
-    [ "$2" -eq 0 ] && [ "$4" -eq 0 ] && [ "$level" -gt 0 ]
+    [ "$2" -eq 0 ] && [ "$level" -gt 0 ] || return 1
+    [ "$4" -eq 0 ] && return 0
+    # With DEGREE lit, require a full HH:MM frame with matching brightness.
+    iso_frame=$observed
+    iso_frame_is_clock
 }
 draw() {
     # Microphone mute belongs to the audio path and ring. Retain the display
