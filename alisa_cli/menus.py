@@ -1,6 +1,6 @@
 """Compact management pages with immediate hints and cached device reads."""
 import time
-from .state import load,STYLE_NAMES,LED_SCOPE_NAMES
+from .state import load,STYLE_NAMES,LED_SCOPE_NAMES,CAPTURE_GAIN_NAMES
 from . import ui
 from .firmware import supports_lighting,LIGHTING_UNAVAILABLE,MODEL_NAMES
 
@@ -31,6 +31,7 @@ def entries(mode,page,config=None):
             from .idle_timeout import label
             values.append(('Автозавершение: '+label(config),('settings','idle-timeout')))
             values.append(('Голос GPT',('voice',None)))
+            values.append(('Усиление микрофона: '+CAPTURE_GAIN_NAMES[config.get('capture_gain','auto')],('settings','capture-gain')))
             values.append(('STUN: '+('отключён' if config.get('disable_stun',False) else 'включён'),('settings','stun')))
         values+=auto_entries(mode,config)
     elif page=='lighting':
@@ -137,6 +138,8 @@ def run(mode,execute,start_page='main'):
         if choice in (('settings','midi-fire-on'),('settings','midi-fire-off')):
             return ui.FocusContent('Красно-оранжевое пламя вместо радуги на кольце и логотипе Миди. Остальные выбранные цвета сохраняются. По умолчанию выключено.')
         if choice==('settings','stun'):return ui.FocusContent('STUN: '+('отключён' if configuration.get('disable_stun',False) else 'включён')+'\n\nСтандартный режим — STUN включён. При ice_gather_timeout можно попробовать отключить его. Результат зависит от сети. Изменение применяется после перезапуска GPT.')
+        if choice==('settings','capture-gain'):
+            return ui.FocusContent('Усиление микрофона для GPT. «По модели» использует 16× на Станции 2 и Миди и 1× на остальных моделях. Выбор применяется после перезапуска клиента GPT.')
         if choice==('settings','idle-timeout'):
             from .idle_timeout import label
             return ui.FocusContent('Автозавершение: '+label(configuration)+'\n\nЗакрывает голосовой сеанс после ожидания в режиме прослушивания. Ответ GPT сбрасывает отсчёт. Чат сохраняется, управление возвращается Алисе. По умолчанию выключено; при включении предлагается 120 секунд. Изменение применяется без перезапуска разговора в течение секунды.')

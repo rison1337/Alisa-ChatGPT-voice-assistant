@@ -1,5 +1,5 @@
 import argparse,copy,json,subprocess,sys,time
-from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,VOICES,load,save,validate
+from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,CAPTURE_GAIN_NAMES,VOICES,load,save,validate
 from . import doctor,network,runtime,autostart,accounts,vpn
 from . import ui,ssh_setup,dependencies
 from . import __version__,updates
@@ -328,6 +328,7 @@ def _main(argv=None):
     parser.add_argument('--dry-run',action='store_true');parser.add_argument('--yes',action='store_true');parser.add_argument('--no-start',action='store_true')
     parser.add_argument('--led',choices=STYLES)
     parser.add_argument('--led-scope',choices=LED_SCOPES)
+    parser.add_argument('--capture-gain',choices=CAPTURE_GAIN_NAMES)
     args=parser.parse_args(argv)
     try:
         interactive=not args.action
@@ -419,6 +420,18 @@ def _main(argv=None):
                 if yes('Удалить программу выбранного режима?',False):show(uninstall.remove(config,value))
                 else:ui.note('Удаление отменено.')
         elif action=='settings':
+            if args.operation=='capture-gain' or args.capture_gain:
+                if mode!='native':raise ValueError('Усиление микрофона настраивается для нативного режима')
+                current=config.get('capture_gain','auto')
+                chosen=args.capture_gain or ui.select('Усиление микрофона GPT',
+                    [(name,value) for value,name in CAPTURE_GAIN_NAMES.items()],default=current)
+                if chosen==current:
+                    ui.note('Усиление микрофона не изменилось.')
+                else:
+                    candidate={**config,'capture_gain':chosen}
+                    runtime.save_capture_gain(candidate)
+                    ui.note('Усиление микрофона сохранено. Применится после перезапуска клиента GPT.','green')
+                return 0
             if args.operation=='idle-timeout':
                 if mode!='native':raise ValueError('Автозавершение настраивается для нативного режима')
                 from . import idle_timeout

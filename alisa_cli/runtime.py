@@ -93,6 +93,26 @@ def require_idle_timeout(station):
     if not isinstance(info,dict) or info.get('idle_timeout_revision')!=1:
         raise RuntimeError('Для настройки автозавершения обновите нативный клиент через мастер установки.')
 
+def save_capture_gain(config):
+    if not config.get('installed'):
+        save(config)
+        return
+    from contextlib import suppress
+    from engines.native.tools.deploy import set_capture_gain
+    station=Station(config)
+    path=NATIVE+'/launch.bridge.json'
+    previous=station.run('cat '+path).stdout
+    profile=json.loads(previous)
+    set_capture_gain(profile,config.get('model'),config['capture_gain'])
+    data=json.dumps(profile).encode()
+    try:
+        if data!=previous:station.put(path,data)
+        save(config)
+    except BaseException:
+        if data!=previous:
+            with suppress(Exception):station.put(path,previous)
+        raise
+
 def apply_settings(config):
     s=Station(config);mode=config['mode'];base=NATIVE if mode=='native' else '/data/opt/alice-voice'
     if mode=='native' and config.get('idle_timeout_seconds',0):require_idle_timeout(s)
