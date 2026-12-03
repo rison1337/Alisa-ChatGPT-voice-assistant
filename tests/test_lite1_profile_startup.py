@@ -130,6 +130,24 @@ exit "$found"
         self.assertEqual(self.action('commit').returncode, 0)
         self.assertFalse(pending.exists())
 
+    def test_stock_recovery_checks_readiness_before_clearing_rollback(self):
+        self.ready_profile(self.quasar / 'launch.json')
+        ready = self.root / 'ready'
+        ready.mkdir()
+        for pid in ('10', '11', '12'):
+            (self.proc / pid).rename(ready / pid)
+        self.process(13, 'maind', '--platformd', 1)
+        pending = self.runtime / 'rollback.pending'
+        pending.touch()
+        self.tool(self.quasar / 'q', '''[ "$1" = start ] || exit 1
+printf 'q start\n' >> "$FIXTURE/events"
+mv "$FIXTURE"/ready/* "$FIXTURE/proc/"
+''')
+        result = self.action('stock')
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(self.events.read_text().splitlines(), ['kill -KILL 13', 'q start'])
+        self.assertFalse(pending.exists())
+
     def test_other_firmware_keeps_existing_startup(self):
         (self.quasar / 'version_full').write_text('unknown')
         self.assertEqual(self.action('wait-stock').returncode, 0)
