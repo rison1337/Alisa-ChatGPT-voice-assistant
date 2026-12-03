@@ -239,6 +239,29 @@ class NativeFields(NativeMusic):
 class NativeFactoryFocus(NativeFields):
     factory_focus_fallback='1'
 
+    def test_late_denial_revokes_assumed_focus(self):
+        self.state(0)
+        self.control('CHAT')
+        self.assert_pause()
+        request=fields(fields(self.rpc()[12])[4])[4]
+        self.assertEqual(self.message()['event'],'factory_focus_fallback')
+        self.focus_feedback(request,0)
+        result=self.message()
+        self.assertEqual(result['event'],'focus_error')
+        self.assertEqual(result['focus_ready'],0)
+        self.assertEqual(fields(self.rpc()[12])[1],1)
+
+    def test_late_confirmation_converts_assumed_focus_to_normal_focus(self):
+        self.state(0)
+        self.control('CHAT')
+        self.assert_pause()
+        request=fields(fields(self.rpc()[12])[4])[4]
+        self.assertEqual(self.message()['event'],'factory_focus_fallback')
+        self.focus_feedback(request,1)
+        self.assertEqual(self.message()['event'],'focus')
+        self.focus_feedback(request,0)
+        self.assertEqual(self.message()['event'],'focus_yielded')
+
     def test_denied_focus_does_not_start_fallback(self):
         self.state(0)
         self.control('CHAT')

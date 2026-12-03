@@ -39,7 +39,7 @@ struct value { const unsigned char *data; size_t size; u64 number; int wire; };
 struct agent {
     int fd, chat, recognizing, output_active, native_state, pause_pending;
     int wire_fields;
-    int factory_focus_fallback, focus_feedback_seen;
+    int factory_focus_fallback, focus_feedback_seen, focus_assumed;
     char listening[37], current_request[37], seen[64][37];
     unsigned int seen_count, commands, recognition_starts, speech_stops, native_speech_events, wake_blocks;
     unsigned int queue_clear_requests, music_pause_requests;
@@ -290,6 +290,7 @@ static int focus_release(struct agent *a) {
         if (a->focus_owned[i] && !focus_stop(a, i)) good = 0;
     a->focus_current = a->focus_pending = -1;
     a->focus_ready = 0;
+    a->focus_assumed = 0;
     return good;
 }
 
@@ -339,6 +340,7 @@ static void focus_yield(struct agent *a) {
 
 static void focus_activate(struct agent *a, int slot, int confirmed) {
     a->focus_current = slot; a->focus_pending = -1; a->focus_ready = 1;
+    a->focus_assumed = !confirmed;
     a->focus_session_ready = 1;
     a->focus_recovering = a->focus_wait_idle = a->focus_retries = 0;
     if (confirmed) a->focus_acquires++;
@@ -357,7 +359,7 @@ static int handle_focus(struct agent *a, const unsigned char *data, size_t size)
         if (a->focus_owned[i] && !memcmp(request.data, a->focus_request[i], 36)) slot = i;
     if (slot < 0) return 1;
     if (field(directive_event.data, directive_event.size, 4, &completed)) {
-        if (!a->focus_session_ready) { focus_fail(a); return 1; }
+        if (!a->focus_session_ready || (a->focus_assumed && slot == a->focus_current)) { focus_fail(a); return 1; }
         int was_pending = slot == a->focus_pending;
         a->focus_owned[slot] = 0;
         a->focus_request[slot][0] = 0;
@@ -370,7 +372,9 @@ static int handle_focus(struct agent *a, const unsigned char *data, size_t size)
         int_field(audio.data, audio.size, 1) != 6 ||
         !field(audio.data, audio.size, 17, &flag) || flag.wire != 0) return 1;
     if (slot == a->focus_pending) a->focus_feedback_seen = 1;
-    if (slot == a->focus_pending && flag.number == 1) {
+    if (slot == a->focus_current && a->focus_assumed && flag.number != 1) {
+        focus_fail(a);
+    } else if (flag.number == 1 && (slot == a->focus_pending || (slot == a->focus_current && a->focus_assumed))) {
         focus_activate(a, slot, 1);
     } else if (slot == a->focus_current && flag.number == 1 && !a->focus_ready) {
         a->focus_ready = 1;

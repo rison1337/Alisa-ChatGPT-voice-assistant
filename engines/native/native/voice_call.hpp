@@ -96,7 +96,8 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
     std::atomic<unsigned int> max_receive_lock_us{0},max_publish_us{0};
 #endif
     std::atomic<bool> open_cue_played{false};
-    std::atomic<unsigned int> microphone_frames{0},microphone_nonzero{0},muted_frames{0};
+    std::atomic<unsigned int> microphone_frames{0},microphone_nonzero{0},muted_frames{0},microphone_read_errors{0};
+    std::atomic<bool> microphone_bound{false};
     std::atomic<unsigned int> uplink_rejected{0},probe_pcm_sent{0},probe_answer_blocks{0};
     const Clock::time_point call_start=Clock::now();
     std::atomic<int> channel_open_ms{-1},first_mic_ms{-1},first_uplink_ms{-1},first_speech_ms{-1},goodbye_ms{-1};
@@ -308,6 +309,7 @@ public:
             {"sent",sent.load()},{"decoded",decoded.load()},{"nonzero",nonzero.load()},
             {"audible_blocks",audible_blocks.load()},
             {"microphone_frames",microphone_frames.load()},{"microphone_nonzero",microphone_nonzero.load()},{"muted_frames",muted_frames.load()},
+            {"microphone_bound",microphone_bound.load()},{"microphone_read_errors",microphone_read_errors.load()},
             {"channel_open",channel_open.load()},{"assistant_text_seen",assistant_seen.load()},
             {"probe_reply_match",probe_reply_match.load()},{"event_types",event_types},
             {"sample_sizes",sample_sizes},{"timestamp_steps",timestamp_steps},{"ssrc_changes",playout.source_changes},
@@ -411,6 +413,7 @@ public:
             std::memcpy(addr.sun_path,options.microphone.c_str(),options.microphone.size()+1);
             unlink(addr.sun_path);
             if(bind(input_owner.fd,reinterpret_cast<sockaddr *>(&addr),sizeof(addr))<0)throw std::runtime_error("microphone_bind_failed");
+            microphone_bound=true;
         }
         PcmOutput output(options.device.c_str());
         if(!options.probe){
@@ -450,6 +453,7 @@ public:
             if(input_owner.fd>=0){
                 short block[160];
                 for(int i=0;i<16;++i){auto count=recv(input_owner.fd,block,sizeof(block),MSG_DONTWAIT);
+                    if(count<0&&errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR)++microphone_read_errors;
                     if(count<=0)break;
                     ++microphone_frames;
                     time_first(first_mic_ms);
