@@ -12,6 +12,45 @@ STYLE_NAMES={'rainbow':'Радуга','red':'Красный','blue':'Синий'
 LED_SCOPES=('speaking','active')
 LED_SCOPE_NAMES={'speaking':'Только во время ответа','active':'Во время ответа и прослушивания'}
 VOICES=('breeze','cove','ember','fathom','glimmer','juniper','maple','orbit','vale')
+OPENAI_VOICES=('alloy','ash','ballad','coral','echo','sage','shimmer','verse','marin','cedar')
+OPENAI_MODELS=('gpt-realtime-2.1-mini','gpt-realtime-2.1')
+LIVE_MODELS=('gpt-live-1.1','gpt-live-1')
+LIVE_VOICES=tuple(sorted(OPENAI_VOICES+(
+    'beacon','bossa','brise','calandria','cinder','compas','delta','destello',
+    'flitz','gleam','halo','harema','hornero','juni','luciernaga','meridian',
+    'nira','noeul','nuri','pearl','quartz','ripple','shida','sillage','stone',
+    'tempo','vesper','willow')))
+NATIVE_PROVIDERS={'chatgpt':'ChatGPT Voice','openai':'OpenAI Realtime API','openai-live':'GPT-Live API'}
+OPENAI_SEARCH_MODEL='gpt-6-luna'
+
+
+def search_model(config):
+    enabled,model=search_preferences(config)
+    return model if enabled else ''
+
+def search_keys(provider):
+    if provider=='openai-live':return 'openai_live_web_search','openai_live_search_model'
+    return 'openai_web_search','openai_search_model'
+
+def search_preferences(config):
+    enabled,model=search_keys(config.get('native_provider'))
+    return config.get(enabled,True),config.get(model,OPENAI_SEARCH_MODEL)
+
+
+def openai_model_id(value):
+    return isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',value) is not None
+
+def uses_openai(config):
+    return config.get('mode')=='native' and config.get('native_provider') in ('openai','openai-live')
+
+def voice_model_key(provider):
+    return 'openai_live_model' if provider=='openai-live' else 'openai_model'
+
+def voice_model(config):
+    provider=config.get('native_provider')
+    models=LIVE_MODELS if provider=='openai-live' else OPENAI_MODELS
+    return config.get(voice_model_key(provider),models[0])
+
 DEFAULT_PHRASES={'open':'открой чат','close':'закрой чат','new':'создай новый чат','previous':'открой предыдущий чат'}
 
 def write_private(path,value):
@@ -60,6 +99,21 @@ def validate(value):
     if 'password' in value:raise ValueError('Пароль SSH не сохраняется в настройках')
     if value.get('ssh_auth') not in (None,'password','empty-password'):raise ValueError('Неизвестный способ входа SSH')
     if value.get('mode') not in MODES:raise ValueError('Неизвестный режим')
+    provider=value.get('native_provider','chatgpt')
+    if not isinstance(provider,str) or provider not in NATIVE_PROVIDERS or provider!='chatgpt' and value['mode']!='native':
+        raise ValueError('Неизвестный голосовой сервис для выбранного режима')
+    model=value.get('openai_model',OPENAI_MODELS[0])
+    if not openai_model_id(model) or model.startswith('gpt-live-'):
+        raise ValueError('Некорректный ID модели OpenAI Realtime')
+    live_model=value.get('openai_live_model',LIVE_MODELS[0])
+    if not openai_model_id(live_model) or not live_model.startswith('gpt-live-'):
+        raise ValueError('Некорректный ID модели GPT-Live')
+    for service in ('openai','openai-live'):
+        enabled_key,model_key=search_keys(service)
+        if not openai_model_id(value.get(model_key,OPENAI_SEARCH_MODEL)):
+            raise ValueError('Некорректный ID модели веб-поиска OpenAI')
+        if type(value.get(enabled_key,True)) is not bool:
+            raise ValueError('Веб-поиск OpenAI должен быть включён или выключен')
     host=value.get('host','')
     if not isinstance(host,str) or not host or host.startswith('-') or re.search(r'\s|[\x00-\x1f]',host):raise ValueError('Некорректный SSH-адрес')
     if value.get('port') is not None and (not isinstance(value['port'],int) or not 1<=value['port']<=65535):raise ValueError('Некорректный SSH-порт')

@@ -95,7 +95,8 @@ def check(force=False):
     if not force:
         try:
             saved = json.loads(cache.read_text(encoding='utf-8'))
-            if saved['target'] == target and 0 <= time.time() - saved['checked_at'] < CACHE_SECONDS:
+            if (isinstance(saved, dict) and saved.get('repository') == REPOSITORY
+                    and saved['target'] == target and 0 <= time.time() - saved['checked_at'] < CACHE_SECONDS):
                 value = saved['release']
                 # Cached content is validated below exactly like a fresh reply.
             else:
@@ -109,7 +110,8 @@ def check(force=False):
             value = json.loads(request(API, 1024 * 1024, 3))
         except (ValueError, UnicodeError) as error:
             raise RuntimeError('Не удалось прочитать сведения о новой версии.') from error
-        write_private(cache, {'target': target, 'checked_at': time.time(), 'release': value})
+        write_private(cache, {'repository': REPOSITORY, 'target': target,
+                              'checked_at': time.time(), 'release': value})
     if not isinstance(value, dict) or value.get('draft') or value.get('prerelease'):
         raise RuntimeError('Сервер не вернул стабильный релиз.')
     tag = value.get('tag_name', '')
