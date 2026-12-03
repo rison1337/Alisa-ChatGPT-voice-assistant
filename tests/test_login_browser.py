@@ -2,6 +2,7 @@ import json,os,signal,sqlite3,subprocess,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from alisa_cli import accounts,login_browser,state,ui
+from alisa_cli.errors import PublicError
 
 class OwnerBrowser(unittest.TestCase):
  def setUp(self):
@@ -86,13 +87,47 @@ class OwnerBrowser(unittest.TestCase):
    root=Path(folder);candidate=root/'candidate.json';candidate.write_text('{"account_id":"candidate"}')
    destination=root/'session.json';destination.write_text('{"saved":"previous"}')
    config=state.defaults('native');config['host']='192.0.2.44'
-   with patch.object(accounts,'Station') as station,patch.object(accounts,'stop') as stop,patch.object(accounts,'archive_settings') as archive:
-    station.return_value.run.return_value=subprocess.CompletedProcess([],1,stdout=b'',stderr=b'')
-    with self.assertRaisesRegex(RuntimeError,'прежняя сессия сохранена'):accounts.install_session(config,candidate,destination)
-    self.assertEqual(station.return_value.put.call_count,1)
-    self.assertTrue(station.return_value.put.call_args.args[0].endswith('auth-check/web-session.json'))
-    stop.assert_not_called();archive.assert_not_called()
+   fake_secret='secret-from-remote-output'
+   cases=[(subprocess.CompletedProcess([],2,stdout=json.dumps({'ok':False,'error':code,'detail':fake_secret}).encode(),stderr=fake_secret.encode()),code)
+          for code in ('session_refresh_html_403','session_refresh_browser_challenge_403','https_transport_60','login_required')]
+   cases += [
+       (subprocess.CompletedProcess([],2,stdout=json.dumps({'ok':False,'error':fake_secret}).encode(),stderr=b''),'session_refresh_failed'),
+       (subprocess.CompletedProcess([],2,stdout=json.dumps({'ok':False,'error':['https_transport_60']}).encode(),stderr=b''),'session_refresh_failed'),
+       (subprocess.CompletedProcess([],2,stdout=b'HTML '+fake_secret.encode(),stderr=b''),'session_refresh_failed'),
+       (subprocess.CompletedProcess([],127,stdout=b'',stderr=fake_secret.encode()),'session_refresh_client_unavailable'),
+       (subprocess.CompletedProcess([],255,stdout=b'',stderr=fake_secret.encode()),'ssh_unreachable'),
+       (subprocess.TimeoutExpired(fake_secret,1),'ssh_timeout'),
+   ]
+   paths=set()
+   for result,code in cases:
+    with self.subTest(code=code),patch.object(accounts,'Station') as station,patch.object(accounts,'stop') as stop,patch.object(accounts,'archive_settings') as archive:
+     connection=station.return_value
+     connection.run.side_effect=[result,PublicError('ssh_unreachable')]
+     with self.assertRaisesRegex(RuntimeError,'прежняя сессия сохранена') as caught:accounts.install_session(config,candidate,destination)
+     self.assertIn(code,str(caught.exception));self.assertNotIn(fake_secret,str(caught.exception))
+     connection.put.assert_called_once()
+     path=connection.put.call_args.args[0]
+     self.assertRegex(path,r'^/tmp/alisa-auth-check-[0-9a-f]{32}/web-session\.json$')
+     self.assertNotIn(path,paths);paths.add(path)
+     self.assertIn(path,connection.run.call_args.args[0])
+     self.assertEqual(connection.run.call_count,2)
+     stop.assert_not_called();archive.assert_not_called()
    self.assertEqual(destination.read_text(),'{"saved":"previous"}')
+
+ def test_verified_candidate_is_promoted_after_refresh(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);candidate=root/'candidate.json';candidate.write_bytes(b'{"account_id":"same"}')
+   destination=root/'session.json';destination.write_bytes(b'{"old":true}')
+   config=state.defaults('native');config['host']='192.0.2.44'
+   refreshed=b'{"account_id":"same","access_token":"synthetic-refreshed"}'
+   replies=[subprocess.CompletedProcess([],0,stdout=data,stderr=b'') for data in
+            (b'{"ok":true}',refreshed,b'',candidate.read_bytes())]
+   with patch.object(accounts,'Station') as station,patch.object(accounts,'status',return_value={'agent_connected':False}),patch.object(accounts,'archive_settings') as archive:
+    station.return_value.run.side_effect=replies
+    accounts.install_session(config,candidate,destination)
+    self.assertEqual(station.return_value.put.call_args.args,(accounts.NATIVE+'/state/web-session.json',refreshed))
+    archive.assert_not_called()
+   self.assertEqual(destination.read_bytes(),refreshed)
 
  def test_cookie_readiness_ignores_expired_sessions_and_other_hosts(self):
   with tempfile.TemporaryDirectory() as folder:
