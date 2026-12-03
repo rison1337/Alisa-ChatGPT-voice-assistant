@@ -13,6 +13,34 @@ extern int *__errno_location(void);
 extern void _exit(int);
 extern double strtod(const char *, char **);
 
+/* Linux getifaddrs ABI. The stock freeifaddrs owns the entire list allocation. */
+struct tap_ifaddrs {
+    struct tap_ifaddrs *next;
+    char *name;
+    unsigned int flags;
+    void *addr, *netmask, *destination, *data;
+};
+
+int getifaddrs(struct tap_ifaddrs **list) {
+    static const char interface[] = "alisa-gpt";
+    static struct { unsigned short family; unsigned char data[126]; } unspecified;
+    int saved_errno = *__errno_location();
+    int (*original)(struct tap_ifaddrs **) = dlsym((void *)(long)-1, "getifaddrs");
+    if (!original) { *__errno_location() = 38; return -1; } /* ENOSYS */
+    const char *enabled = getenv("ALICE_LITE1_TUN_IFA_GUARD");
+    *__errno_location() = saved_errno;
+    int result = original(list);
+    if (result != 0 || !list || !enabled || enabled[0] != '1' || enabled[1]) return result;
+
+    for (struct tap_ifaddrs *entry = *list; entry; entry = entry->next) {
+        if (entry->addr || !entry->name) continue;
+        size_t i = 0;
+        while (interface[i] && entry->name[i] == interface[i]) ++i;
+        if (!interface[i] && !entry->name[i]) entry->addr = &unspecified;
+    }
+    return result;
+}
+
 struct unix_address { unsigned short family; char path[108]; };
 static void *(*next_output)(void *, unsigned int, unsigned int, const float **, size_t *);
 static struct unix_address address;

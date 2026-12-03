@@ -35,7 +35,7 @@ def check_firmware(host):
     return report
 
 
-def profiles(launch,quasar,model=None):
+def profiles(launch,quasar,model=None,*,lite1_tun_guard=False):
     launch=copy.deepcopy(launch);quasar=copy.deepcopy(quasar);counts={'--platformd':0,'--mediad':0}
     for node in launch['nodes']:
         for task in node['tasks']:
@@ -45,6 +45,8 @@ def profiles(launch,quasar,model=None):
                 if any(x.startswith('LD_PRELOAD=') for x in env):raise RuntimeError('Stock launcher already has a preload')
                 if kind=='--platformd':
                     extra=[f'LD_PRELOAD={BASE}/vqe_tap.so',f'ALICE_CAPTURE_SOCKET={RUNTIME}/microphone.sock']
+                    if model=='lite1' and lite1_tun_guard:
+                        extra.append('ALICE_LITE1_TUN_IFA_GUARD=1')
                     if model in ('yandexmidi','cucumber'):
                         # Station 2 and locally tested Midi need capture gain 16.
                         extra.append('ALICE_CAPTURE_GAIN=16')

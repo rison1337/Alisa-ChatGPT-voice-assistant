@@ -1,4 +1,4 @@
-import hashlib,importlib.util,json,shlex,time
+import hashlib,importlib.util,json,os,shlex,time
 from pathlib import Path
 from .state import ROOT,HOME,save,write_private
 from .ssh import Station
@@ -26,7 +26,9 @@ def native_files(station,model=None):
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     launch=json.loads(station.text('cat /system/vendor/quasar/launch.json'))
     quasar=json.loads(station.text('cat /system/vendor/quasar/quasar.cfg'))
-    launch,quasar=module.profiles(launch,quasar,model)
+    lite1_tun_guard=(model=='lite1' and os.environ.get('ALICE_LITE1_TUN_IFA_GUARD')=='1' and
+        station.text('cat /system/vendor/quasar/version_full').strip()=='0.369.1.46.4778262442.20261013.297')
+    launch,quasar=module.profiles(launch,quasar,model,lite1_tun_guard=lite1_tun_guard)
     files[NATIVE+'/launch.bridge.json']=json.dumps(launch).encode()
     files[NATIVE+'/quasar.speech.json']=json.dumps(quasar).encode()
     files[NATIVE+'/tts-asound.conf']=b'</usr/share/alsa/alsa.conf>\npcm.alice_native_tts { type plug slave.pcm "default" }\n'
@@ -57,7 +59,6 @@ def install(config,activate=True,dry_run=False):
         # The bridge imports adjacent modules; temporarily expose only its folder.
         import sys
         sys.path.insert(0,str(ROOT/'engines/bridge'))
-        import os
         old_ssh=os.environ.get('ALISA_SSH_CONFIG')
         try:
             env_host,ssh_config=s.configure_bridge()
