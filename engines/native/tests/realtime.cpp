@@ -34,4 +34,10 @@ int main() {
     assert(valid_realtime_key("sk-test-placeholder"));
     assert(!valid_realtime_key("sk-test-placeholder\nCookie: value"));
     assert(!valid_realtime_key("browser-session-token"));
+    const json first_key{{"api_key","sk-test-project-one"}};
+    const json second_key{{"api_key","sk-test-project-two"}};
+    const auto scope=realtime_history_scope(first_key);
+    assert(scope.size()==64 && scope.find_first_not_of("0123456789abcdef")==std::string::npos);
+    assert(scope==realtime_history_scope(first_key));
+    assert(scope!=realtime_history_scope(second_key));
 }

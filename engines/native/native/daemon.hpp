@@ -35,10 +35,10 @@ class VoiceDaemon {
             }pcm.drain();
         }catch(const std::exception &){}
     }
-    fs::path history_file(const std::string &id) const {
+    fs::path history_file(const std::string &id,const json &auth) const {
         if (id.size() != 36 || id.find_first_not_of("0123456789abcdef-") != std::string::npos)
             throw std::runtime_error("invalid_chat_id");
-        return state / (live?"live-history":"realtime-history") / (id + ".json");
+        return state / (live?"live-history":"realtime-history") / realtime_history_scope(auth) / (id + ".json");
     }
     void run_calls(){
         while(!ending&&!stopping){
@@ -56,6 +56,7 @@ class VoiceDaemon {
             std::shared_ptr<Child> light;
             std::shared_ptr<VoiceCall> active;
             std::string id;
+            fs::path context_path;
             try{
                 if(agent&&!agent->acquire())throw std::runtime_error("native_focus_not_ready");
                 auto still_current=[&]{std::lock_guard<std::mutex> lock(mutex);
@@ -81,8 +82,8 @@ class VoiceDaemon {
                 if (openai) options.search_model = realtime_search_model();
                 options.voice=settings.view().value("voice",std::string(default_voice(provider)));
                 if (openai) {
-                    const auto file = history_file(id);
-                    if (fs::exists(file)) options.history = read_json(file);
+                    context_path = history_file(id,auth);
+                    if (fs::exists(context_path)) options.history = read_json(context_path);
                 }
                 options.device=test_mode?"null":"default";
                 if(!test_mode)options.microphone=(runtime_directory/"microphone.sock").string();
@@ -118,11 +119,11 @@ class VoiceDaemon {
             // to Alice; no callbacks from this call should outlive cleanup.
             if (active) {
                 active->stop();
-                if (openai) {
+                if (!context_path.empty()) {
                     try {
                         const auto context = active->history();
                         if (!context.empty()) {
-                            write_json(history_file(id), context);
+                            write_json(context_path, context);
                             settings.confirm(id);
                         }
                     } catch (const std::exception &) {

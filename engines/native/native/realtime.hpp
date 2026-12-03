@@ -7,6 +7,7 @@
 #include <curl/curl.h>
 #include <deque>
 #include <memory>
+#include <openssl/sha.h>
 #include <string_view>
 #include <sys/stat.h>
 
@@ -23,6 +24,21 @@ inline std::string realtime_search_model() {
 inline bool valid_realtime_key(const std::string &key) {
     return key.size() >= 16 && key.size() <= 512 && key.compare(0, 3, "sk-") == 0 &&
            key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == std::string::npos;
+}
+
+inline std::string realtime_history_scope(const json &auth) {
+    const auto &key=auth.at("api_key").get_ref<const std::string &>();
+    unsigned char digest[SHA256_DIGEST_LENGTH];
+    if (!SHA256(reinterpret_cast<const unsigned char *>(key.data()),key.size(),digest))
+        throw std::runtime_error("openai_history_scope_failed");
+    constexpr char hex[]="0123456789abcdef";
+    std::string scope;
+    scope.reserve(sizeof(digest)*2);
+    for (unsigned char byte : digest) {
+        scope.push_back(hex[byte>>4]);
+        scope.push_back(hex[byte&15]);
+    }
+    return scope;
 }
 
 inline json read_realtime_auth(const fs::path &file) {
