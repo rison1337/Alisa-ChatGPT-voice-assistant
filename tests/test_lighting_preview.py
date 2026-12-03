@@ -95,9 +95,11 @@ class LightingPreview(unittest.TestCase):
         return RingStation,paths
 
     def ring(self,paths):
-        return [int((path/'brightness').read_text()) for path in paths]
+        return [(path/'brightness').read_text().strip() for path in paths]
 
     def wait_ring(self,paths,expected):
+        # The fixture uses ordinary files that can briefly be empty during writes.
+        expected=[str(value) for value in expected]
         deadline=time.monotonic()+2
         while time.monotonic()<deadline:
             if self.ring(paths)==expected:return
@@ -114,5 +116,5 @@ class LightingPreview(unittest.TestCase):
                     demo.select('blue');self.wait_ring(paths,[0,0,160]*6)
                     demo.select('off');self.wait_ring(paths,[0]*18)
                 finally:demo.close()
-                self.assertEqual(self.ring(paths),[0]*18)
+                self.assertEqual(self.ring(paths),['0']*18)
                 self.assertTrue(all((path/'trigger').read_text().strip()=='quasar' for path in paths))

@@ -9,6 +9,16 @@ def configured(mode):
  value=state.defaults(mode);value['host']='192.0.2.20';return value
 
 class ConfigTests(unittest.TestCase):
+ def test_capture_report_uses_live_counters_and_omits_personal_state(self):
+  from alisa_cli import runtime
+  report=runtime.capture_report({'phase':'active','open_source':'voice_command',
+      'audio':{'microphone_frames':0,'microphone_bound':True,'identity':'private-id'},
+      'last_call':{'microphone_frames':12},'settings':{'chats':['private chat']},
+      'native':{'focus_ready':1},'error':'private remote error'})
+  self.assertEqual(report,{'phase':'active','open_source':'voice_command','microphone_frames':0,
+      'microphone_bound':True,'focus_ready':1,'error':'other'})
+  self.assertEqual(runtime.capture_report({'phase':'idle','last_call':{'microphone_frames':12}}),
+      {'phase':'idle','microphone_frames':12})
  def test_voice_server_error_is_distinguished_from_limit_and_transport_timeout(self):
   from alisa_cli import cli
   message=cli.friendly('voice_server_internal_error')
