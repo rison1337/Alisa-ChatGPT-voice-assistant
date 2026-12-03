@@ -38,6 +38,8 @@ class Lite1ProfileStartup(unittest.TestCase):
 }
 '''
         script = (ROOT / 'engines/native/station/profile.sh').read_text()
+        # The fixture checks the readiness predicate without the full boot budget.
+        script = script.replace('wait_ready "$STOCK" 120', 'wait_ready "$STOCK" 3')
         for original, replacement in (('/data/opt/alisa-standalone', self.base),
                                       ('/tmp/alisa-standalone', self.runtime),
                                       ('/system/vendor/quasar', self.quasar),
