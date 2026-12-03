@@ -90,6 +90,32 @@ class Mini3Display(unittest.TestCase):
             self.beat(p,command='0',expected='STOCK');p.wait(timeout=3)
             self.assertEqual(self.snapshot(root),INITIAL)
 
+    def test_clock_with_degree_segment_draws_eyes_and_restores_the_frame(self):
+        with self.clock() as (process, root):
+            initial = INITIAL[:-1] + [14]
+            self.write_frame(root, initial)
+            self.beat(process)
+            frame = self.snapshot(root)
+            self.assertEqual({part for part, value in zip(PARTS, frame) if value},
+                             {'A0', 'B0', 'F0', 'G0', 'A3', 'B3', 'F3', 'G3'})
+            self.beat(process, command='0', expected='STOCK')
+            process.wait(timeout=3)
+            self.assertEqual(self.snapshot(root), initial)
+
+    def test_degree_segment_keeps_non_clock_frames_untouched(self):
+        nine = [14 if segment in 'ABCDFG' else 0 for segment in 'ABCDEFG']
+        frames = {
+            'different brightness': INITIAL[:-4] + [14, 0, 14, 13],
+            'one missing clock dot': INITIAL[:-4] + [14, 0, 0, 14],
+            'hours outside the clock range': nine * 2 + INITIAL[14:-1] + [14],
+        }
+        with self.clock() as (process, root):
+            for reason, frame in frames.items():
+                with self.subTest(reason=reason):
+                    self.write_frame(root, frame)
+                    self.beat(process)
+                    self.assertEqual(self.snapshot(root), frame)
+
     def test_preview_yields_when_a_real_conversation_starts(self):
         with self.clock(phase='idle',preview=True) as (p,root):
             self.beat(p)
@@ -153,13 +179,16 @@ class Mini3Display(unittest.TestCase):
 
     def test_clock_generation_rolls_over_midnight(self):
         with tempfile.TemporaryDirectory() as folder:
-            anchor=Path(folder)/'anchor';anchor.write_bytes(b'1000 1439 14 0\n')
+            anchor=Path(folder)/'anchor'
             env={**os.environ,'DISPLAY_SOURCE':(ROOT/'assets/native/clock-display.sh').as_posix(),
                  'CLOCK_ANCHOR':anchor.as_posix(),'ALISA_CLOCK_EPOCH_SECONDS':'60060'}
-            r=subprocess.run([SHELL,'-c','. "$DISPLAY_SOURCE"; display_clock "$CLOCK_ANCHOR"; printf "%s\\n" "$display_values"'],
-                env=env,capture_output=True,check=True,timeout=3)
-            expected=[14 if s in 'ABCDEF' else 0 for _ in range(4) for s in 'ABCDEFG']+[14,0,14,0]
-            self.assertEqual(list(map(int,r.stdout.split())),expected)
+            for suffix, degree in ((b'',0), (b' 14',14)):
+                with self.subTest(degree=degree):
+                    anchor.write_bytes(b'1000 1439 14 0' + suffix + b'\n')
+                    r=subprocess.run([SHELL,'-ec','. "$DISPLAY_SOURCE"; display_clock "$CLOCK_ANCHOR"; printf "%s\\n" "$display_values"'],
+                        env=env,capture_output=True,check=True,timeout=3)
+                    expected=[14 if s in 'ABCDEF' else 0 for _ in range(4) for s in 'ABCDEFG']+[14,0,14,degree]
+                    self.assertEqual(list(map(int,r.stdout.split())),expected)
 
     def test_ring_does_not_start_clock_helper_when_stock_clock_is_selected(self):
         with tempfile.TemporaryDirectory() as folder:

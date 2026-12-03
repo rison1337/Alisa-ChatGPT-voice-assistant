@@ -29,9 +29,9 @@
     "licenses/opus-COPYING": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
     "licenses/plog-LICENSE": "e4d01796524cbc13b1571a1f0914823c6a23b316ba039e7014f47a4eef7fd4c3",
     "mute_gpio.so": "128941f6a8c33db8be1f52ddcf19a59c668251b2be47e97690cd881095c480b9",
-    "clock-eyes.sh": "98de14a23397e8121ddbe369d0a9b778f21c50f9bbad9c73c0e149f26677b47f",
-    "clock-display.sh": "070d0fdd497c087b88bd950986673972580d6860ca27424dba67c7596b26af9e",
-    "clock-isolation.sh": "bf9169e6078f2ed4a164b05a3ec33db0c24f7450a07a3a79c2e7d5901f73bf73",
+    "clock-eyes.sh": "55f8bc4d56f34ff1f30b58e278dc433d9da5965d49cf7976b66fe4be3e975d6f",
+    "clock-display.sh": "caddff4f5e3504e7489196c5d6cbce2c236b796217df3e862fd068a44150d16f",
+    "clock-isolation.sh": "a10030d9f34d763d3b1218773a8e3ed30af804955a1afc508c56279a7d6526fd",
     "indicator.sh": "cf0a7ccc146a98bbf16045009bf6fde17c817290bc168141eec2c6ef9799ff0c",
     "midi-clock.sh": "66ce29a7b94ac9fe1b9e64ab40bd7e3b42382d9347b1bae1fa08364e035d15d2"
   }
