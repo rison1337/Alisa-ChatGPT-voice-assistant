@@ -167,13 +167,14 @@ p.write_text(json.dumps(s));print(out);raise SystemExit(code)
         self.assertEqual(routes['6'],['unreachable default metric 42760'])
         self.assertFalse((self.root/'watch-starts').exists())
 
-    def boot_fixture(self,failures):
+    def boot_fixture(self,failures,stock_ready=True):
         self.tool('vpn.sh',f'''from pathlib import Path
 p=Path({str(self.root/'boot-count')!r});n=int(p.read_text()) if p.exists() else 0
 if sys.argv[1]=='start':n+=1;p.write_text(str(n));raise SystemExit(1 if n<={failures} else 0)
 raise SystemExit(0 if n>{failures} else 1)
 ''',self.base)
         native=self.root/'native';native.mkdir()
+        self.tool('profile.sh',f'assert sys.argv[1:]==["wait-stock"]\nraise SystemExit({0 if stock_ready else 1})\n',native)
         self.tool('run.sh',f'from pathlib import Path;Path({str(self.root/"client-started")!r}).touch()\n',native)
         for flag in ('vpn-autostart','vpn-required','native-autostart'):(self.base/flag).touch()
 
@@ -188,3 +189,8 @@ raise SystemExit(0 if n>{failures} else 1)
         self.assertNotEqual(self.run_script('wait','boot.sh').returncode,0)
         self.assertFalse((self.root/'client-started').exists())
         self.assertEqual((self.root/'boot-count').read_text(),'3')
+
+    def test_boot_does_not_switch_if_the_stock_audio_services_are_not_ready(self):
+        self.boot_fixture(0,stock_ready=False)
+        self.assertNotEqual(self.run_script('wait','boot.sh').returncode,0)
+        self.assertFalse((self.root/'client-started').exists())

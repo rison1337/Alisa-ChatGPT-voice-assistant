@@ -96,7 +96,7 @@ class Mini3(unittest.TestCase):
         other=self.config();other['model']='mini2'
         self.assertNotIn(b'CLOCK',runtime.native_environment(other))
         self.assertIn(b'ALISA_DISABLE_LED',mini3[runtime.NATIVE+'/indicator.sh'])
-        self.assertNotIn(b'bergamot',mini3[runtime.NATIVE+'/run.sh'])
+        self.assertEqual(mini3[runtime.NATIVE+'/run.sh'],(state.ROOT/'engines/native/station/run.sh').read_bytes())
         station2=install.native_files(station,'yandexmidi')
         self.assertIn(b'ALICE_CAPTURE_GAIN=16',station2[runtime.NATIVE+'/launch.bridge.json'])
 

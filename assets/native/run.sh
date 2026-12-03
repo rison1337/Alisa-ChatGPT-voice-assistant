@@ -109,6 +109,15 @@ case "${1:-}" in
                 export ALISA_PCM_DEVICE=plughw:0,0
                 export ALISA_VOLUME_FILE=/data/quasar/last_vendor_volume
             fi
+            # The factory focus opt-in is separate from generated runtime.env.
+            unset ALICE_NATIVE_FACTORY_FOCUS_FALLBACK
+            if [ "$(cat "$BASE/factory-focus-fallback" 2>/dev/null)" = 1 ] &&
+               [ "$(cat /system/vendor/quasar/version_full 2>/dev/null)" = '0.8.1.3.3142798692.20250611.factory-8' ] &&
+               [ -r /proc/device-tree/compatible ] &&
+               tr '\000' '\n' < /proc/device-tree/compatible | grep -Fxq 'yandex,bergamot-evt1'; then
+                export ALICE_NATIVE_WIRE_FORMAT=fields
+                export ALICE_NATIVE_FACTORY_FOCUS_FALLBACK=1
+            fi
             # If IPv4 is available, avoid dual-stack STUN delays. Bind the
             # IPv4 wildcard, not today's interface address: each new ICE agent
             # then gathers current interfaces after Wi-Fi/DHCP changes. Keep
