@@ -24,6 +24,7 @@ wait)
     fi
     if [ -f "$BASE/native-autostart" ]; then
         if [ -f "$BASE/vpn-required" ]; then "$BASE/vpn.sh" ready || exit 1; fi
+        /data/opt/alisa-standalone/profile.sh wait-stock
         /data/opt/alisa-standalone/run.sh start
     fi
     ;;
