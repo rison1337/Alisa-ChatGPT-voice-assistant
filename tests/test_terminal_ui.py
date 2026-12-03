@@ -53,7 +53,9 @@ class TerminalUI(unittest.TestCase):
   with tempfile.TemporaryDirectory(prefix='alisa-empty-config-') as folder:
    code='import os; os.environ["ALISA_HOME"]='+repr(folder)+'; from alisa_cli.cli import main; raise SystemExit(main([]))'
    def drive(c):
-    c.expect('выберите режим');c.send('\r');c.expect('IP-адрес колонки');c.sendline('192.0.2.44');c.expect('Порт SSH');c.sendcontrol('c')
+    c.expect('выберите режим');c.send('\r')
+    c.expect('Голосовой сервис');c.expect('ChatGPT Voice');c.send('\r')
+    c.expect('IP-адрес колонки');c.sendline('192.0.2.44');c.expect('Порт SSH');c.sendcontrol('c')
    output,result=self.run_terminal(code,drive)
    self.assertEqual(result,130);self.assertIn('2222',output);self.assertNotIn('SSH-адрес или alias',output)
  def test_dashboard_keeps_vpn_page_and_selected_action_after_execution(self):

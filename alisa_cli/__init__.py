@@ -1,2 +1,2 @@
 """Installer for rooted Station Lite 1/2, Mini 2/3, Station 2 and experimental Midi."""
-__version__='0.4.0-dev6'
+__version__='0.4.0-dev7'
