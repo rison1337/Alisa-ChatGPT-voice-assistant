@@ -44,6 +44,8 @@ def archive_settings(station):
     station.put(NATIVE+'/state/account-history/'+stamp+'.json',raw.stdout)
     fresh={'version':1,'voice':settings.get('voice','cove'),'selected':'','previous':'','chats':[]}
     if 'profiles' in settings:
+        if 'next_profile_id' in settings:
+            fresh['next_profile_id']=settings['next_profile_id']
         fresh['active_profile']=settings.get('active_profile','default')
         fresh['profiles']={
             key:dict(profile,selected='',previous='',chats=[])

@@ -30,9 +30,14 @@ static int family_command(const char *value) {
     for (long i = 0; i < size; ++i) {
         if (data[i] != '\n') continue;
         data[i] = 0;
-        if (data + i - line >= 4 && line[0] == '1' &&
-            line[1] >= '0' && line[1] <= '7' && line[2] == '\t' &&
-            !strcmp(line + 3, value)) return 10 + line[1] - '0';
+        const char *separator = line;
+        int id = 0;
+        while (separator < data + i && separator - line < 9 &&
+               *separator >= '0' && *separator <= '9') {
+            id = id * 10 + *separator - '0';
+            ++separator;
+        }
+        if (id >= 10 && *separator == '\t' && !strcmp(separator + 1, value)) return id;
         line = data + i + 1;
     }
     return 0;

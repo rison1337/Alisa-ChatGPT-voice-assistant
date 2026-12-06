@@ -164,9 +164,9 @@ class NativeCommands(unittest.TestCase):
 
  def test_family_greeting_matches_only_registered_names(self):
   p=Path(self.temp.name)/'family-greetings.txt'
-  p.write_text('10\tпривет это саша\n11\tпривет это маша\n',encoding='utf-8')
+  p.write_text('10\tпривет это саша\n123\tпривет это маша\n',encoding='utf-8')
   with patch.dict(os.environ,{'ALISA_FAMILY_GREETING_FILE':str(p)}):
-   for text,expected in [('Алиса, привет, это Саша!',10),('Привет, это Маша',11),
+   for text,expected in [('Алиса, привет, это Саша!',10),('Привет, это Маша',123),
                          ('Привет, это Петя',0),('Привет, это Саша и Маша',0),('открой чат',1)]:
     raw=text.encode();self.assertEqual(self.lib.alice_native_command(raw,len(raw)),expected,text)
 

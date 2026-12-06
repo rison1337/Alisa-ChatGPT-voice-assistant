@@ -26,6 +26,26 @@ class Settings {
         for(auto &chat:owner["chats"])if(chat.value("id",std::string())==id)return chat;
         throw std::runtime_error("chat_not_found");
     }
+    static std::string profile_greeting(const std::string &name){
+        if(name.empty()||name.size()>80||name.find_first_of("\r\n\t")!=std::string::npos)
+            throw std::runtime_error("invalid_profile_name");
+        unsigned char normalized[1025];
+        if(!normalize_command(reinterpret_cast<const unsigned char *>(name.data()),name.size(),normalized))
+            throw std::runtime_error("invalid_profile_name");
+        return "привет это "+std::string(reinterpret_cast<const char *>(normalized));
+    }
+    void require_unique_greeting(const std::string &greeting,const std::string &except={}){
+        for(auto it=doc["profiles"].begin();it!=doc["profiles"].end();++it)
+            if(it.key()!=except&&it.value()["greeting"]==greeting)throw std::runtime_error("duplicate_greeting");
+    }
+    void save_profiles(json previous){
+        try{write_greetings();save();}
+        catch(...){
+            doc=std::move(previous);
+            try{write_greetings();}catch(...){}
+            throw;
+        }
+    }
 public:
     explicit Settings(fs::path path):file(std::move(path)){
         if(fs::exists(file))doc=read_json(file);
@@ -41,6 +61,7 @@ public:
         auto result=profile(active());
         result.erase("profiles");
         result.erase("active_profile");
+        result.erase("next_profile_id");
         result["active_profile"]=active();
         result["family"]=json::array({{{"id","default"},{"name","По умолчанию"}}});
         for(auto it=doc["profiles"].begin();it!=doc["profiles"].end();++it)
@@ -48,21 +69,40 @@ public:
         return result;
     }
     void add_profile(const std::string &name){
-        if(name.empty()||name.size()>80||name.find_first_of("\r\n\t")!=std::string::npos)
-            throw std::runtime_error("invalid_profile_name");
-        unsigned char normalized[1025];
-        if(!normalize_command(reinterpret_cast<const unsigned char *>(name.data()),name.size(),normalized))
-            throw std::runtime_error("invalid_profile_name");
-        std::string greeting="привет это "+std::string(reinterpret_cast<const char *>(normalized));
+        auto greeting=profile_greeting(name);
         std::lock_guard<std::mutex> lock(mutex);
         auto &profiles=doc["profiles"];
-        for(const auto &entry:profiles)
-            if(entry["greeting"]==greeting)throw std::runtime_error("duplicate_greeting");
+        require_unique_greeting(greeting);
         if(profiles.size()>=8)throw std::runtime_error("profile_limit");
-        const auto id=std::to_string(10+profiles.size());
-        profiles[id]={{"name",name},{"greeting",greeting},{"voice","cove"},{"selected",""},{"previous",""},{"chats",json::array()}};
-        try{save();}catch(...){profiles.erase(id);throw;}
-        write_greetings();
+        int next=doc.value("next_profile_id",10);
+        for(auto it=profiles.begin();it!=profiles.end();++it)next=std::max(next,std::stoi(it.key())+1);
+        if(next>999999999)throw std::runtime_error("profile_limit");
+        auto previous=doc;
+        profiles[std::to_string(next)]={{"name",name},{"greeting",greeting},{"voice","cove"},{"selected",""},{"previous",""},{"chats",json::array()}};
+        doc["next_profile_id"]=next+1;
+        save_profiles(std::move(previous));
+    }
+    void rename_profile(const std::string &id,const std::string &name){
+        auto greeting=profile_greeting(name);
+        std::lock_guard<std::mutex> lock(mutex);
+        if(id=="default")throw std::runtime_error("default_profile");
+        auto &entry=profile(id);
+        require_unique_greeting(greeting,id);
+        auto previous=doc;
+        entry["name"]=name;
+        entry["greeting"]=greeting;
+        save_profiles(std::move(previous));
+    }
+    void remove_profile(const std::string &id){
+        std::lock_guard<std::mutex> lock(mutex);
+        if(id=="default")throw std::runtime_error("default_profile");
+        auto &entry=profile(id);
+        write_json(file.parent_path()/"family-history"/(id+".json"),entry);
+        auto previous=doc;
+        doc["profiles"].erase(id);
+        doc["next_profile_id"]=std::max(doc.value("next_profile_id",10),std::stoi(id)+1);
+        if(active()==id)doc["active_profile"]="default";
+        save_profiles(std::move(previous));
     }
     void require_profile(const std::string &id){
         std::lock_guard<std::mutex> lock(mutex);

@@ -178,9 +178,17 @@ public:
             std::lock_guard<std::mutex> lock(mutex);led_style=style;
             return {{"ok",true},{"led_style",led_style}};
         }
-        if(action=="profile_add"){
-            try{settings.add_profile(request.value("name",std::string()));}
-            catch(const std::exception &exc){return {{"ok",false},{"error",safe_error(exc)}};}
+        if(action=="profile_add"||action=="profile_rename"||action=="profile_remove"){
+            try{
+                if(action=="profile_add")settings.add_profile(request.value("name",std::string()));
+                else if(action=="profile_rename")settings.rename_profile(
+                    request.value("profile_id",std::string()),request.value("name",std::string()));
+                else{
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if(phase!="idle"||!requests.empty())throw std::runtime_error("profile_busy");
+                    settings.remove_profile(request.value("profile_id",std::string()));
+                }
+            }catch(const std::exception &exc){return {{"ok",false},{"error",safe_error(exc)}};}
             return {{"ok",true}};
         }
         if(action=="profile_open")settings.require_profile(request.at("profile_id").get<std::string>());
