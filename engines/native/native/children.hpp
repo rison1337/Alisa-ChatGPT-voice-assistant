@@ -61,9 +61,10 @@ class StationAgent {
     std::function<void(const json &)> callback;
 public:
     json metadata=json::object();std::mutex metadata_mutex;
-    StationAgent(const fs::path &base,std::function<void(const json &)> handler):callback(std::move(handler)){
+    StationAgent(const fs::path &base,const fs::path &state,std::function<void(const json &)> handler):callback(std::move(handler)){
         child.start({"aplay","--version","--alice-native-agent",(base/"native_agent.so").string()},
             {"LD_PRELOAD="+(base/"native_agent.so").string(),"ALICE_NATIVE_AGENT=1","ALICE_NATIVE_FOCUS=1","ALISA_COMMANDS_FILE="+(base/"commands.txt").string(),
+             "ALISA_FAMILY_GREETING_FILE="+(state/"family-greetings.txt").string(),
              "ALICE_TTS_GATE_FILE="+(runtime_directory/"tts.lease").string(),"ALICE_NATIVE_LOCK="+(runtime_directory/"native-agent.lock").string(),
              "ALICE_FOCUS_TEMPLATE="+(runtime_directory/"focus-0.wav").string(),"ALICE_FOCUS_DIRECTORY="+runtime_directory.string()});
         int readfd=fcntl(child.output,F_DUPFD_CLOEXEC,3);

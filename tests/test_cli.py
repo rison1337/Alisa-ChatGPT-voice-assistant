@@ -162,6 +162,14 @@ class NativeCommands(unittest.TestCase):
    for text,expected in [('поговорим с гпт',0),('открой разговор',1)]:
     raw=text.encode();self.assertEqual(self.lib.alice_native_command(raw,len(raw)),expected)
 
+ def test_family_greeting_matches_only_registered_names(self):
+  p=Path(self.temp.name)/'family-greetings.txt'
+  p.write_text('10\tпривет это саша\n11\tпривет это маша\n',encoding='utf-8')
+  with patch.dict(os.environ,{'ALISA_FAMILY_GREETING_FILE':str(p)}):
+   for text,expected in [('Алиса, привет, это Саша!',10),('Привет, это Маша',11),
+                         ('Привет, это Петя',0),('Привет, это Саша и Маша',0),('открой чат',1)]:
+    raw=text.encode();self.assertEqual(self.lib.alice_native_command(raw,len(raw)),expected,text)
+
 class ShellTests(unittest.TestCase):
  def test_shell_syntax_and_persistent_blackhole(self):
   for script in (ROOT/'station').glob('*.sh'):subprocess.run(['sh','-n',script],check=True)

@@ -13,3 +13,27 @@ static int configured_command(const char *value) {
     }
     return 0;
 }
+
+static int family_command(const char *value) {
+    if (strlen(value) < sizeof("привет это ") - 1 ||
+        memcmp(value, "привет это ", sizeof("привет это ") - 1)) return 0;
+    const char *path = getenv("ALISA_FAMILY_GREETING_FILE");
+    if (!path || !*path) return 0;
+    int fd = open(path, 0);
+    if (fd < 0) return 0;
+    char data[4097];
+    long size = read(fd, data, sizeof(data) - 1);
+    close(fd);
+    if (size <= 0 || size >= 4096) return 0;
+    data[size] = 0;
+    char *line = data;
+    for (long i = 0; i < size; ++i) {
+        if (data[i] != '\n') continue;
+        data[i] = 0;
+        if (data + i - line >= 4 && line[0] == '1' &&
+            line[1] >= '0' && line[1] <= '7' && line[2] == '\t' &&
+            !strcmp(line + 3, value)) return 10 + line[1] - '0';
+        line = data + i + 1;
+    }
+    return 0;
+}
