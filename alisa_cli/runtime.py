@@ -100,11 +100,42 @@ def midi_display_preference(config):
 def midi_fire_preference(config):
     return b'1\n' if config.get('midi_fire',False) else b'0\n'
 
+def idle_timeout_preference(config):
+    return (str(config.get('idle_timeout_seconds',0))+'\n').encode()
+
+def require_idle_timeout(station):
+    try:info=json.loads(station.text(NATIVE+'/bin/alisa-standalone info'))
+    except (ValueError,TypeError):info={}
+    if not isinstance(info,dict) or info.get('idle_timeout_revision')!=1:
+        raise RuntimeError('Для настройки автозавершения обновите нативный клиент через мастер установки.')
+
+def save_capture_gain(config):
+    if not config.get('installed'):
+        save(config)
+        return
+    from contextlib import suppress
+    from engines.native.tools.deploy import set_capture_gain
+    station=Station(config)
+    path=NATIVE+'/launch.bridge.json'
+    previous=station.run('cat '+path).stdout
+    profile=json.loads(previous)
+    set_capture_gain(profile,config.get('model'),config['capture_gain'])
+    data=json.dumps(profile).encode()
+    try:
+        if data!=previous:station.put(path,data)
+        save(config)
+    except BaseException:
+        if data!=previous:
+            with suppress(Exception):station.put(path,previous)
+        raise
+
 def apply_settings(config):
     s=Station(config);mode=config['mode'];base=NATIVE if mode=='native' else '/data/opt/alice-voice'
+    if mode=='native' and config.get('idle_timeout_seconds',0):require_idle_timeout(s)
     s.put(base+'/commands.txt',command_file(config['phrases']))
     if mode=='native':
         vpn=config['vpn'].get('enabled',False)
+        s.put(NATIVE+'/idle-timeout',idle_timeout_preference(config))
         s.put(NATIVE+'/runtime.env',native_environment(config))
         s.put(NATIVE+'/listen-led',listening_preference(config))
         s.put(NATIVE+'/led-scope',lighting_scope_preference(config))
@@ -123,18 +154,21 @@ def update_preferences(config,previous):
     phrases=config['phrases']!=previous['phrases'];led=config['led']!=previous['led']
     listening=config.get('listen_led',False)!=previous.get('listen_led',False)
     scope=config.get('led_scope','speaking')!=previous.get('led_scope','speaking')
+    timeout=config['mode']=='native' and config.get('idle_timeout_seconds',0)!=previous.get('idle_timeout_seconds',0)
     display=config['mode']=='native' and config.get('model')=='bergamot' and config.get('display','eyes')!=previous.get('display','eyes')
     midi=config['mode']=='native' and config.get('model')=='cucumber'
     midi_display=midi and midi_display_preference(config)!=midi_display_preference(previous)
     midi_fire=midi and midi_fire_preference(config)!=midi_fire_preference(previous)
-    if not config.get('installed') or not (phrases or led or listening or scope or display or midi_display or midi_fire):return
+    if not config.get('installed') or not (phrases or led or listening or scope or display or midi_display or midi_fire or timeout):return
     native=config['mode']=='native';station=Station(config)
+    if timeout:require_idle_timeout(station)
     current=status(config) if native and led else {}
     live=bool(current.get('pid') or current.get('agent_connected'))
     if live and 'led_style' not in current:
         raise RuntimeError('Для смены подсветки без перезапуска обновите нативный клиент через мастер установки.')
     base=NATIVE if native else '/data/opt/alice-voice'
     try:
+        if timeout:station.put(NATIVE+'/idle-timeout',idle_timeout_preference(config))
         if display:station.put(NATIVE+'/display-mode',(config.get('display','eyes')+'\n').encode())
         if midi_display:station.put(NATIVE+'/midi-display',midi_display_preference(config))
         if midi_fire:station.put(NATIVE+'/midi-fire',midi_fire_preference(config))
@@ -148,6 +182,8 @@ def update_preferences(config,previous):
     except BaseException:
         # Restore this small preference transaction without restarting audio.
         import contextlib
+        with contextlib.suppress(Exception):
+            if timeout:station.put(NATIVE+'/idle-timeout',idle_timeout_preference(previous))
         with contextlib.suppress(Exception):
             if midi_display:station.put(NATIVE+'/midi-display',midi_display_preference(previous))
         with contextlib.suppress(Exception):

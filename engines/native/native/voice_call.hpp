@@ -13,6 +13,7 @@
 #endif
 #include "effects.hpp"
 #include "voice_state.hpp"
+#include "listening_timeout.hpp"
 #include "probe_audio.hpp"
 #include <rtc/rtc.hpp>
 #include <opus.h>
@@ -27,6 +28,7 @@
 #include <sys/un.h>
 
 struct CallOptions {
+    int idle_timeout_seconds=0;
     std::string voice="cove",device="default",microphone;
     std::string conversation_id,parent_message_id,voice_session_id;
     std::string synthetic_text="Проверка экспериментального клиента. Ответь одним словом: готово.";
@@ -59,6 +61,7 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
     std::map<std::string,unsigned int> event_types;
     std::string caption_role,probe_caption;
     VoiceServerState server_state;
+    ListeningTimeout listening_timeout;
     std::atomic<rtc::PeerConnection::State> peer_state{rtc::PeerConnection::State::New};
     std::atomic<rtc::PeerConnection::IceState> ice_state{rtc::PeerConnection::IceState::New};
     static const char *peer_name(rtc::PeerConnection::State state){
@@ -149,6 +152,8 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
                 if(server_state.receive(kind,payload)){
                     failed=true;changed.notify_all();return;
                 }
+                if(kind=="state_update")
+                    listening_timeout.state(server_state.last_state=="listening");
                 if(options.probe&&options.probe_pcm.empty()){
                     std::function<void(const json &,const std::string &,int)> scan;
                     scan=[&](const json &node,const std::string &path,int depth){
@@ -290,12 +295,16 @@ class VoiceCall:public std::enable_shared_from_this<VoiceCall> {
     }
 public:
     explicit VoiceCall(CallOptions settings):options(std::move(settings)){
+        listening_timeout.configure(options.idle_timeout_seconds);
 #ifdef ALISA_USE_NETEQ
         neteq.reset(alisa_neteq_create(80,600,-1));if(!neteq)throw std::runtime_error("neteq_init_failed");
 #endif
     }
     void stop(){stop_requested=true;changed.notify_all();std::lock_guard<std::mutex> lock(callback_mutex);accept_updates=false;}
     bool speaking()const{return is_speaking;}
+    void set_idle_timeout(int seconds){
+        std::lock_guard<std::mutex> lock(mutex);listening_timeout.configure(seconds);
+    }
     void check(){relay_text("Проверка автономного клиента на колонке. Ответь только: автономный режим готов.");}
     void interrupt(){
         ++interruptions;
@@ -430,7 +439,7 @@ public:
             if(options.connected)options.connected();
         }
         auto start=Clock::now(),tick=start;
-        bool asked=false;bool starving=false;
+        bool asked=false;bool starving=false;bool listening_timed_out=false;
 #ifndef ALISA_USE_NETEQ
         SpeechTempo tempo;bool tail_flushed=false;
 #endif
@@ -563,6 +572,15 @@ public:
             alsa_underruns=output.underruns;
             unsigned int write_us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-write_start).count();
             max_write_us=std::max(max_write_us.load(),write_us);
+            if(!options.probe){
+                std::lock_guard<std::mutex> lock(mutex);
+                if(!failed&&!stop_requested&&!stopping&&
+                   // NetEq can render nonzero background samples after a reply.
+                   // Use the existing audible-output detector, not PCM != 0.
+                   listening_timeout.expired(Clock::now(),is_speaking.load())){
+                    listening_timed_out=true;break;
+                }
+            }
             if(options.probe){
                 // Wait beyond the complete reply so the server can persist the
                 // final parent, rather than closing on the first audio chunk.
@@ -578,7 +596,11 @@ public:
             probe_pcm_sent==(options.probe_pcm.size()+319)/320&&first_speech_ms>=0);
         const auto answer_blocks=options.probe_pcm.empty()?audible_blocks.load():probe_answer_blocks.load();
         result["success"]=!failed&&input_sent&&answer_blocks>8&&assistant_seen;
+        if(listening_timed_out){result["end_reason"]="listening_timeout";result["success"]=true;}
         {std::lock_guard<std::mutex> lock(mutex);result["identity"]=identity;
+            if(server_state.close.value("reason",std::string())=="hangup"){
+                result["end_reason"]="hangup";result["success"]=true;
+            }
             if(!server_state.error.empty())result["error"]=server_state.error;
             else if(!input_sent&&!failed&&!stop_requested&&!stopping)result["error"]="probe_pcm_incomplete";
             if(options.probe&&options.probe_pcm.empty())result["synthetic_caption"]=probe_caption;}

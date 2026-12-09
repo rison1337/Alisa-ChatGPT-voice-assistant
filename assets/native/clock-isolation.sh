@@ -59,8 +59,9 @@ iso_frame_is_clock() {
 iso_restore() (
     iso_dir=$1
     [ -d "$iso_dir" ] || exit 0
-    exec 9>"$iso_dir/restore.lock" || exit 1
+    exec 9>/tmp/alisa-clock-eyes-restore.lock || exit 1
     flock -x 9 || exit 1
+    [ -d "$iso_dir" ] || exit 0
     [ -f "$iso_dir/released" ] && exit 0
     IFS= read -r iso_real < "$iso_dir/real" || exit 1
     case "$iso_real" in /sys/devices/*/leds) :;; *) exit 1;; esac

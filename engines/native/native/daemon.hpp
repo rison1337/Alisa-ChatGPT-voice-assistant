@@ -22,6 +22,7 @@ class VoiceDaemon {
     std::string led_style=indicator_environment_style();
     std::atomic<bool> preparing_cancel{false};unsigned long generation=0;
     json last_stats=json::object();unsigned int calls=0;
+    std::atomic<int> idle_timeout_seconds{0};
     bool opened_by_voice=false;
     void close_cue(){
         if(test_mode||stopping||ending)return;
@@ -66,6 +67,7 @@ class VoiceDaemon {
                 std::string account=auth.contains("account_id")&&auth["account_id"].is_string()?auth["account_id"].get<std::string>():"";
                 if(!entry.value("account_id",std::string()).empty()&&entry["account_id"]!=account)throw std::runtime_error("chat_account_mismatch");
                 CallOptions options;
+                options.idle_timeout_seconds=idle_timeout_seconds.load();
                 options.voice=settings.view().value("voice",std::string("cove"));
                 options.device=test_mode?"null":"default";
                 if(!test_mode)options.microphone=(runtime_directory/"microphone.sock").string();
@@ -112,6 +114,7 @@ class VoiceDaemon {
     }
 public:
     VoiceDaemon(fs::path directory,bool synthetic):state(std::move(directory)),base(state.parent_path()),settings(state/"settings.json"),test_mode(synthetic){
+        idle_timeout_seconds=read_idle_timeout(base/"idle-timeout");
         if(!test_mode){
             fs::create_directories(runtime_directory);fs::permissions(runtime_directory,fs::perms::owner_all);
             fs::copy_file(base/"focus-0.wav",runtime_directory/"focus-0.wav",fs::copy_options::overwrite_existing);
@@ -130,9 +133,15 @@ public:
         }
         worker=std::thread([this]{run_calls();});
         heartbeat=std::thread([this]{
+            auto next_preferences=Clock::now();
             while(!ending&&!stopping){
+                if(Clock::now()>=next_preferences){
+                    idle_timeout_seconds=read_idle_timeout(base/"idle-timeout");
+                    next_preferences=Clock::now()+std::chrono::seconds(1);
+                }
                 std::shared_ptr<VoiceCall> active;std::shared_ptr<Child> light;std::string style;
                 {std::lock_guard<std::mutex> lock(mutex);active=call;light=indicator;style=led_style;}
+                if(active)active->set_idle_timeout(idle_timeout_seconds.load());
                 bool speaking=active&&active->speaking();
                 if(agent)agent->output_active(speaking);
                 if(light)light->send(indicator_frame(speaking,std::chrono::duration<double>(Clock::now().time_since_epoch()).count(),style));
@@ -146,6 +155,7 @@ public:
             if(calls||phase!="idle"||!error.empty())info["open_source"]=opened_by_voice?"voice_command":"control";
             active=call;}
         if(active)info["audio"]=active->stats();
+        info["idle_timeout_seconds"]=idle_timeout_seconds.load();
         info["rss_kib"]=rss_kib();info["pid"]=getpid();info["test_mode"]=test_mode;
         info["agent_connected"]=test_mode||(agent&&agent->connected());
         if(agent){

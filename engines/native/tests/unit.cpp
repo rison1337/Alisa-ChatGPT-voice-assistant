@@ -32,6 +32,11 @@ int main(int argc,char **argv){
     auto resumed=reloaded.select("select",a["id"]);
     assert(resumed["parent_message_id"]=="parent-a"&&resumed["voice_session_id"]=="voice-a");
     assert(resumed["account_id"]=="account-a"&&resumed["confirmed"]==true);
+    for (const char *id : {"viola","rio","aube","rivage","sonna","miko","leher","neer",
+                           "himari","rindo","haetsal","hanul","tinta","arrullo","bubbie"}) {
+        settings.voice(id);
+        assert(Settings(dir/"settings.json").view()["voice"]==id);
+    }
     bool rejected=false;try{settings.voice("unknown");}catch(...){rejected=true;}assert(rejected);
     auto now=std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     assert(web_auth_current({{"access_token",token(now+3600)}}));

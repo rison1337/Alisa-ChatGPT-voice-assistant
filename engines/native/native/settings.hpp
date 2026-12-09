@@ -18,7 +18,11 @@ public:
     }
     json view()const{std::lock_guard<std::mutex> lock(mutex);return doc;}
     void voice(std::string value){
-        static const std::set<std::string> allowed={"breeze","cove","ember","fathom","glimmer","juniper","maple","orbit","vale"};
+        static const std::set<std::string> allowed={
+            "breeze","cove","ember","fathom","glimmer","juniper","maple","orbit","vale",
+            "viola","rio","aube","rivage","sonna","miko","leher","neer",
+            "himari","rindo","haetsal","hanul","tinta","arrullo","bubbie"
+        };
         if(value=="arbor")value="fathom";if(value=="sol")value="glimmer";if(value=="spruce")value="orbit";
         if(!allowed.count(value))throw std::runtime_error("invalid_voice");
         std::lock_guard<std::mutex> lock(mutex);doc["voice"]=value;save();

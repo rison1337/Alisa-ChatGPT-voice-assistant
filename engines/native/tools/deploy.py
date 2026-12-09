@@ -35,7 +35,22 @@ def check_firmware(host):
     return report
 
 
-def profiles(launch,quasar,model=None):
+def set_capture_gain(launch,model,selection):
+    tap=f'LD_PRELOAD={BASE}/vqe_tap.so'
+    tasks=[task for node in launch['nodes'] for task in node['tasks']
+           if '--platformd' in task.get('arg',[]) and tap in task.get('envs',[])]
+    if len(tasks)!=1:raise RuntimeError('Не найден профиль микрофона нативного клиента')
+    gain=selection
+    if selection=='off':gain=None
+    elif selection=='auto':
+        gain='16' if model in ('yandexmidi','cucumber') else None
+    task=tasks[0]
+    env=[entry for entry in task['envs'] if not entry.startswith('ALICE_CAPTURE_GAIN=')]
+    if gain is not None:env.append('ALICE_CAPTURE_GAIN='+gain)
+    task['envs']=env
+
+
+def profiles(launch,quasar,model=None,capture_gain='auto'):
     launch=copy.deepcopy(launch);quasar=copy.deepcopy(quasar);counts={'--platformd':0,'--mediad':0}
     for node in launch['nodes']:
         for task in node['tasks']:
@@ -45,15 +60,13 @@ def profiles(launch,quasar,model=None):
                 if any(x.startswith('LD_PRELOAD=') for x in env):raise RuntimeError('Stock launcher already has a preload')
                 if kind=='--platformd':
                     extra=[f'LD_PRELOAD={BASE}/vqe_tap.so',f'ALICE_CAPTURE_SOCKET={RUNTIME}/microphone.sock']
-                    if model in ('yandexmidi','cucumber'):
-                        # Station 2 and locally tested Midi need capture gain 16.
-                        extra.append('ALICE_CAPTURE_GAIN=16')
                 else:
                     extra=[f'LD_PRELOAD={BASE}/tts_gate.so',f'ALICE_QUASAR_CONFIG={BASE}/quasar.speech.json',
                            f'ALSA_CONFIG_PATH={BASE}/tts-asound.conf',f'ALICE_TTS_GATE_FILE={RUNTIME}/tts.lease',
                            f'ALICE_TTS_GATE_STATUS={RUNTIME}/tts-gate.status']
                 task['envs']=env+extra
     if any(x!=1 for x in counts.values()):raise RuntimeError('Unexpected stock launcher layout')
+    set_capture_gain(launch,model,capture_gain)
     params=quasar['audioclient']['controller']['playbackParams']
     for kind in ['OPUS_STREAM','PCM_STREAM']:
         pipeline=params[kind]['gstPipeline']
