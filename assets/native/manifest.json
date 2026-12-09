@@ -3,7 +3,7 @@
   "model": "plum+micro+mini2+yandexmidi+bergamot+cucumber",
   "architecture": "armhf",
   "audio_engine": "WebRTC NetEq",
-  "revision": 14,
+  "revision": 15,
   "files": {
     "native_agent.so": "c9a6691860401f3d802b374a8a54bbf473d2a5f7d7b12607919c8b0a50a65585",
     "vqe_tap.so": "b897088cf000590e2c452d47896d18b0d9483b56d360078bfdaa960b609bd28e",
@@ -12,7 +12,7 @@
     "profile.sh": "796895d54657a9b60d82e547bebab5d8d5185aa5dea193fe9ff320035d86f77b",
     "mark.so": "86388c995080d76b95965d6e926304be19025b1e7f253c7ecf4c1f2919497845",
     "focus-0.wav": "6e49db6ecc812f32cb043fb3c02e4aea55329fa8df27724c5b4e2a76ed57c360",
-    "bin/alisa-standalone": "13c56d2faf5b2335f05c0c210c9a206fad56b894ae16b3f785161cd9e6ec5d53",
+    "bin/alisa-standalone": "1cd5255f5153447b618dd39cc740e61297d81d866a1cf3aebd9b49d11e0a9108",
     "licenses/webrtc-LICENSE": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482",
     "licenses/webrtc-PATENTS": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145",
     "licenses/webrtc-AUTHORS": "6ee00fd8589352cfb7632d88ff22a60534f39a4690d40d1ae461ca4752a03a92",
@@ -29,9 +29,9 @@
     "licenses/opus-COPYING": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
     "licenses/plog-LICENSE": "e4d01796524cbc13b1571a1f0914823c6a23b316ba039e7014f47a4eef7fd4c3",
     "mute_gpio.so": "128941f6a8c33db8be1f52ddcf19a59c668251b2be47e97690cd881095c480b9",
-    "clock-eyes.sh": "98de14a23397e8121ddbe369d0a9b778f21c50f9bbad9c73c0e149f26677b47f",
-    "clock-display.sh": "070d0fdd497c087b88bd950986673972580d6860ca27424dba67c7596b26af9e",
-    "clock-isolation.sh": "bf9169e6078f2ed4a164b05a3ec33db0c24f7450a07a3a79c2e7d5901f73bf73",
+    "clock-eyes.sh": "55f8bc4d56f34ff1f30b58e278dc433d9da5965d49cf7976b66fe4be3e975d6f",
+    "clock-display.sh": "caddff4f5e3504e7489196c5d6cbce2c236b796217df3e862fd068a44150d16f",
+    "clock-isolation.sh": "0c2e0b3d122f97b6e9761b50c275c7a57c3a0194c7cb5404297985e1a20c9568",
     "indicator.sh": "cf0a7ccc146a98bbf16045009bf6fde17c817290bc168141eec2c6ef9799ff0c",
     "midi-clock.sh": "66ce29a7b94ac9fe1b9e64ab40bd7e3b42382d9347b1bae1fa08364e035d15d2"
   }

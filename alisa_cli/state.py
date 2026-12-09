@@ -11,7 +11,19 @@ STYLES=('rainbow','red','blue','green','purple','white','pulse-red','pulse-blue'
 STYLE_NAMES={'rainbow':'Радуга','red':'Красный','blue':'Синий','green':'Зелёный','purple':'Фиолетовый','white':'Белый','off':'Выключена'}
 LED_SCOPES=('speaking','active')
 LED_SCOPE_NAMES={'speaking':'Только во время ответа','active':'Во время ответа и прослушивания'}
-CAPTURE_GAIN_NAMES={'auto':'По модели','1':'1×','16':'16×'}
+CAPTURE_GAIN_NAMES={'off':'Выкл.','16':'16×'}
+
+def capture_gain_value(value):
+    if not isinstance(value,str):raise ValueError('Усиление микрофона: выберите Выкл., 16× или укажите число от 0.015625 до 64')
+    if value in ('auto','off'):return value
+    if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.[0-9]+)?',value) or not 0.015625<=float(value)<=64:
+        raise ValueError('Усиление микрофона: выберите Выкл., 16× или укажите число от 0.015625 до 64')
+    return value
+
+def capture_gain_label(config):
+    value=config.get('capture_gain','auto')
+    if value=='auto':value='16' if config.get('model') in ('yandexmidi','cucumber') else 'off'
+    return 'Выкл.' if value in ('off','1') else '16×' if value=='16' else value+'×'
 VOICES=('breeze','cove','ember','fathom','glimmer','juniper','maple','orbit','vale')
 DEFAULT_PHRASES={'open':'открой чат','close':'закрой чат','new':'создай новый чат','previous':'открой предыдущий чат'}
 
@@ -70,8 +82,7 @@ def validate(value):
     if type(timeout) is not int or (timeout!=0 and not 10<=timeout<=3600):
         raise ValueError('Автозавершение: 0 (выключено) или целое число от 10 до 3600 секунд')
     gain=value.get('capture_gain','auto')
-    if not isinstance(gain,str) or gain not in CAPTURE_GAIN_NAMES:
-        raise ValueError('Усиление микрофона: выберите по модели, 1× или 16×')
+    capture_gain_value(gain)
     if value.get('led_scope','speaking') not in LED_SCOPES:raise ValueError('Неизвестный режим подсветки')
     if not isinstance(value.get('listen_led',False),bool):raise ValueError('Подсветка в паузах должна быть включена или выключена')
     if not isinstance(value.get('disable_stun',False),bool):raise ValueError('Отключение STUN должно быть включено или выключено')

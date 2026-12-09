@@ -17,7 +17,7 @@ int main(int argc,char **argv){
 #else
                 {"audio_engine","Sonic PI"},{"audio_pipeline_revision",4},
 #endif
-                {"live_settings_revision",1},{"ice_stun_toggle_revision",1},{"voice_diagnostics_revision",2},
+                {"live_settings_revision",1},{"ice_stun_toggle_revision",1},{"voice_diagnostics_revision",3},
                 {"audio_probe_revision",1},{"pointer_bits",sizeof(void *)*8},
                 {"idle_timeout_revision",1},
                 {"rss_kib",rss_kib()},{"opus",opus_get_version_string()},

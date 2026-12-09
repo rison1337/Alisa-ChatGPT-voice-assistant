@@ -1,5 +1,5 @@
 import argparse,copy,json,subprocess,sys,time
-from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,CAPTURE_GAIN_NAMES,VOICES,load,save,validate
+from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,capture_gain_value,VOICES,load,save,validate
 from . import doctor,network,runtime,autostart,accounts,vpn
 from . import ui,ssh_setup,dependencies
 from . import __version__,updates
@@ -8,6 +8,10 @@ if sys.platform=='win32':MODES=('native',)
 
 NAMES={'native':'Нативный — обработка на колонке, ПК после установки не нужен',
        'bridge':'Мост — браузер ChatGPT на Linux-ПК, колонка передаёт звук'}
+
+def _valid_capture_gain(value):
+    try:return capture_gain_value(value) not in ('auto','off')
+    except ValueError:return False
 
 def pick(title,items):
     return ui.select(title,items)
@@ -328,7 +332,7 @@ def _main(argv=None):
     parser.add_argument('--dry-run',action='store_true');parser.add_argument('--yes',action='store_true');parser.add_argument('--no-start',action='store_true')
     parser.add_argument('--led',choices=STYLES)
     parser.add_argument('--led-scope',choices=LED_SCOPES)
-    parser.add_argument('--capture-gain',choices=CAPTURE_GAIN_NAMES)
+    parser.add_argument('--capture-gain')
     args=parser.parse_args(argv)
     try:
         interactive=not args.action
@@ -401,8 +405,10 @@ def _main(argv=None):
         elif action=='stop':runtime.stop(config);ui.note('Остановлено; штатная Алиса восстановлена.','green')
         elif action=='status':
             s=runtime.status(config)
-            if s.get('error'):s['error_message']=friendly(s['error'])
-            show(s)
+            if mode=='native' and args.operation=='capture':show(runtime.capture_report(s))
+            else:
+                if s.get('error'):s['error_message']=friendly(s['error'])
+                show(s)
         elif action=='doctor':show(doctor.inspect(config))
         elif action=='network':show(network.check(config))
         elif action=='storage':
@@ -423,8 +429,18 @@ def _main(argv=None):
             if args.operation=='capture-gain' or args.capture_gain:
                 if mode!='native':raise ValueError('Усиление микрофона настраивается для нативного режима')
                 current=config.get('capture_gain','auto')
-                chosen=args.capture_gain or ui.select('Усиление микрофона GPT',
-                    [(name,value) for value,name in CAPTURE_GAIN_NAMES.items()],default=current)
+                if args.capture_gain:
+                    chosen=capture_gain_value(args.capture_gain)
+                    if chosen=='auto':raise ValueError('Укажите Выкл., 16× или значение вручную')
+                else:
+                    effective='16' if current=='auto' and config.get('model') in ('yandexmidi','cucumber') else 'off' if current in ('auto','1') else current
+                    selected=effective if effective in ('off','16') else 'manual'
+                    chosen=ui.select('Усиление микрофона GPT',
+                        [('Выкл.','off'),('16×','16'),('Вручную','manual')],default=selected)
+                    if chosen=='manual':
+                        chosen=ui.text('Усиление, × (0.015625–64)',effective if selected=='manual' else '1',
+                            validate=lambda value: True if _valid_capture_gain(value) else 'Введите число от 0.015625 до 64')
+                        capture_gain_value(chosen)
                 if chosen==current:
                     ui.note('Усиление микрофона не изменилось.')
                 else:

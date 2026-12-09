@@ -41,7 +41,8 @@ def set_capture_gain(launch,model,selection):
            if '--platformd' in task.get('arg',[]) and tap in task.get('envs',[])]
     if len(tasks)!=1:raise RuntimeError('Не найден профиль микрофона нативного клиента')
     gain=selection
-    if selection=='auto':
+    if selection=='off':gain=None
+    elif selection=='auto':
         gain='16' if model in ('yandexmidi','cucumber') else None
     task=tasks[0]
     env=[entry for entry in task['envs'] if not entry.startswith('ALICE_CAPTURE_GAIN=')]

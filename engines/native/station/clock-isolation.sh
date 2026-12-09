@@ -48,7 +48,10 @@ iso_frame_is_clock() {
         iso_digit=$((iso_digit + 1))
     done
     [ "$iso_brightness" -gt 0 ] && [ "$1" -eq "$iso_brightness" ] &&
-        [ "$2" -eq 0 ] && [ "$3" -eq "$iso_brightness" ] && [ "$4" -eq 0 ] || return 1
+        [ "$2" -eq 0 ] && [ "$3" -eq "$iso_brightness" ] || return 1
+    # Some Bergamot clocks light DEGREE at the same level as the digits.
+    [ "$4" -eq 0 ] || [ "$4" -eq "$iso_brightness" ] || return 1
+    iso_degree=$4
     iso_hours=${iso_digits%??}
     iso_minutes=${iso_digits#??}
     [ $((1$iso_hours - 100)) -le 23 ] && [ $((1$iso_minutes - 100)) -le 59 ]
@@ -56,8 +59,9 @@ iso_frame_is_clock() {
 iso_restore() (
     iso_dir=$1
     [ -d "$iso_dir" ] || exit 0
-    exec 9>"$iso_dir/restore.lock" || exit 1
+    exec 9>/tmp/alisa-clock-eyes-restore.lock || exit 1
     flock -x 9 || exit 1
+    [ -d "$iso_dir" ] || exit 0
     [ -f "$iso_dir/released" ] && exit 0
     IFS= read -r iso_real < "$iso_dir/real" || exit 1
     case "$iso_real" in /sys/devices/*/leds) :;; *) exit 1;; esac
@@ -158,7 +162,9 @@ iso_acquire() {
     if [ $((iso_entry_epoch / 60)) != $((iso_after_epoch / 60)) ]; then iso_release; return 1; fi
     iso_dir=$ISO_SESSION
     if ! iso_read_shadow_frame || ! iso_frame_is_clock; then iso_release; return 1; fi
-    printf '%s %s %s %s\n' "$((iso_entry_epoch / 60))" "$(((1$iso_hours - 100) * 60 + 1$iso_minutes - 100))" "$iso_brightness" "$iso_leading_blank" > "$ISO_SESSION/clock.anchor"
+    printf '%s %s %s %s %s\n' \
+        "$((iso_entry_epoch / 60))" "$(((1$iso_hours - 100) * 60 + 1$iso_minutes - 100))" \
+        "$iso_brightness" "$iso_leading_blank" "$iso_degree" > "$ISO_SESSION/clock.anchor"
     for iso_part in $iso_parts; do
         if ! mount -t none --bind "$ISO_SESSION/shadow/$iso_part" "$iso_real/bergamot:white:clock$iso_part/brightness"; then iso_release; return 1; fi
         iso_touch || { iso_release; return 1; }

@@ -1,11 +1,41 @@
-import contextlib,hashlib,json,os,shutil,signal,socket,subprocess,sys,time
+import contextlib,hashlib,json,os,secrets,shutil,signal,socket,subprocess,sys,time
 from pathlib import Path
 from .state import HOME,ROOT,write_private
-from .ssh import Station
+from .ssh import Station,check_result
+from .errors import PublicError
 from .runtime import NATIVE,TOOLS,stop,status,bridge_env
 from .login_browser import close_profile,open_window,SignInWatcher
 from .dependencies import require_login_tools
 from . import ui
+
+REFRESH_ERRORS={
+    'login_required':'ChatGPT не вернул токен входа. Повторите вход в браузере.',
+    'session_refresh_upstream_401':'ChatGPT отклонил сессию (HTTP 401). Повторите вход в браузере.',
+    'session_refresh_html_403':'При проверке входа получен HTML с HTTP 403. Проверьте подключение колонки к ChatGPT.',
+    'session_refresh_browser_challenge_403':'ChatGPT запросил браузерную проверку (HTTP 403). Проверьте подключение колонки и повторите вход.',
+    'session_refresh_upstream_403':'ChatGPT отклонил запрос проверки входа (HTTP 403). Проверьте подключение колонки к ChatGPT.',
+    'session_refresh_upstream_429':'ChatGPT ограничил частоту запросов (HTTP 429). Повторите вход позже.',
+    'https_transport_5':'Колонка не смогла определить адрес прокси.',
+    'https_transport_6':'Колонка не смогла определить адрес ChatGPT через DNS.',
+    'https_transport_7':'Колонка не смогла установить сетевое соединение для проверки входа.',
+    'https_transport_28':'Истекло время ожидания HTTPS-запроса с колонки.',
+    'https_transport_35':'С колонки не удалось установить TLS-соединение для проверки входа.',
+    'https_transport_60':'На колонке не прошла проверка TLS-сертификата. Проверьте дату и сертификаты колонки.',
+    'https_transport_77':'На колонке недоступен файл доверенных TLS-сертификатов.',
+}
+
+def refresh_error_message(result):
+    if result.returncode in (126,127):
+        return 'session_refresh_client_unavailable. Не удалось запустить клиент проверки входа на колонке.'
+    try:
+        data=json.loads(result.stdout) if result.stdout and len(result.stdout)<=4096 else None
+    except (ValueError,RecursionError):
+        data=None
+    if isinstance(data,dict) and data.get('ok') is False:
+        code=data.get('error')
+        if isinstance(code,str) and code in REFRESH_ERRORS:
+            return f'{code}. {REFRESH_ERRORS[code]}'
+    return 'session_refresh_failed. Колонка не вернула известный код проверки входа.'
 
 def archive_settings(station):
     raw=station.run('cat '+NATIVE+'/state/settings.json',check=False)
@@ -15,15 +45,30 @@ def archive_settings(station):
     fresh={'version':1,'voice':settings.get('voice','cove'),'selected':'','previous':'','chats':[]}
     station.put(NATIVE+'/state/settings.json',json.dumps(fresh).encode())
 
-def install_session(config,candidate,destination):
-    station=Station(config);new=json.loads(candidate.read_text(encoding='utf-8'))
-    remote=TOOLS+'/auth-check'
-    station.put(remote+'/web-session.json',candidate.read_bytes())
+def verify_session(station,candidate):
+    remote='/tmp/alisa-auth-check-'+secrets.token_hex(16)
+    staged=remote+'/web-session.json'
+    prefix='Новый вход не подтверждён на колонке, прежняя сессия сохранена. '
     try:
+        station.put(staged,candidate)
         refreshed=station.run(TOOLS+'/native-call.sh refresh '+remote,check=False)
-        if refreshed.returncode:raise RuntimeError('Новый вход не подтверждён на колонке; прежняя сессия сохранена. Проверьте network и повторите login.')
-        verified=station.run('cat '+remote+'/web-session.json').stdout
-    finally:station.run('rm -f '+remote+'/web-session.json',check=False)
+        if refreshed.returncode==-1:raise PublicError('ssh_unreachable')
+        if refreshed.returncode==255:check_result(refreshed)
+        if refreshed.returncode:raise RuntimeError(prefix+refresh_error_message(refreshed))
+        return station.run('cat '+staged).stdout
+    except subprocess.TimeoutExpired:
+        error=PublicError('ssh_timeout')
+        raise RuntimeError(f'{prefix}{error.code}. {error}') from None
+    except PublicError as error:
+        raise RuntimeError(f'{prefix}{error.code}. {error}') from None
+    finally:
+        # A dropped SSH connection must not mask the verification result.
+        with contextlib.suppress(Exception):
+            station.run('if [ -d '+remote+' ]; then rm -f '+staged+' '+staged+'.new && rmdir '+remote+'; fi',check=False,timeout=8)
+
+def install_session(config,candidate,destination):
+    station=Station(config);raw=candidate.read_bytes();new=json.loads(raw)
+    verified=verify_session(station,raw)
     previous=station.run('cat '+NATIVE+'/state/web-session.json',check=False)
     old=json.loads(previous.stdout) if previous.returncode==0 else {}
     was_running=status(config).get('agent_connected',False)
