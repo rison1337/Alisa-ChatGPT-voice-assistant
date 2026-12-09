@@ -60,13 +60,15 @@ class VoiceDaemon {
                     indicator_reader=std::thread([readfd]{char b[128];while(read(readfd,b,sizeof(b))>0){}close(readfd);});
                     std::lock_guard<std::mutex> lock(mutex);indicator=light;
                 }
-                auto entry=settings.select(action,request.value("chat_id",std::string()));
+                CallOptions options;
+                std::string profile_id;
+                auto entry=settings.select(action=="profile_open"?"open":action,
+                    request.value("chat_id",std::string()),request.value("profile_id",std::string()),
+                    &options.voice,&profile_id);
                 auto auth=ensure_web_auth(state/"web-session.json",&preparing_cancel);
                 if(!still_current())throw std::runtime_error("call_cancelled");
                 std::string account=auth.contains("account_id")&&auth["account_id"].is_string()?auth["account_id"].get<std::string>():"";
                 if(!entry.value("account_id",std::string()).empty()&&entry["account_id"]!=account)throw std::runtime_error("chat_account_mismatch");
-                CallOptions options;
-                options.voice=settings.view().value("voice",std::string("cove"));
                 options.device=test_mode?"null":"default";
                 if(!test_mode)options.microphone=(runtime_directory/"microphone.sock").string();
                 options.conversation_id=entry.value("conversation_id",std::string());
@@ -76,7 +78,7 @@ class VoiceDaemon {
                 options.connected=[this,call_generation]{std::lock_guard<std::mutex> lock(mutex);
                     if(call_generation==generation&&!stopping&&!ending)phase="active";};
                 std::string id=entry["id"].get<std::string>();
-                options.update=[this,id,account](const json &values){settings.update(id,values,account);};
+                options.update=[this,id,account,profile_id](const json &values){settings.update(id,values,account,profile_id);};
                 active=std::make_shared<VoiceCall>(options);
                 {std::lock_guard<std::mutex> lock(mutex);
                     if(request.value("_generation",0UL)!=generation)throw std::runtime_error("call_cancelled");
@@ -115,9 +117,13 @@ public:
         if(!test_mode){
             fs::create_directories(runtime_directory);fs::permissions(runtime_directory,fs::perms::owner_all);
             fs::copy_file(base/"focus-0.wav",runtime_directory/"focus-0.wav",fs::copy_options::overwrite_existing);
-            agent=std::make_unique<StationAgent>(base,[this](const json &event){
+            agent=std::make_unique<StationAgent>(base,state,[this](const json &event){
                 auto name=event.value("event",std::string());
-                if(name=="command")submit({{"action",event.value("action",std::string())}},true);
+                if(name=="command"){
+                    try{submit(event,true);}catch(const std::exception &exc){
+                        std::lock_guard<std::mutex> lock(mutex);error=safe_error(exc);
+                    }
+                }
                 if(name=="wake"){
                     std::shared_ptr<VoiceCall> active;{std::lock_guard<std::mutex> lock(mutex);active=call;}
                     if(active)active->interrupt();
@@ -172,8 +178,23 @@ public:
             std::lock_guard<std::mutex> lock(mutex);led_style=style;
             return {{"ok",true},{"led_style",led_style}};
         }
+        if(action=="profile_add"||action=="profile_rename"||action=="profile_remove"){
+            try{
+                if(action=="profile_add")settings.add_profile(request.value("name",std::string()));
+                else if(action=="profile_rename")settings.rename_profile(
+                    request.value("profile_id",std::string()),request.value("name",std::string()));
+                else{
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if(phase!="idle"||!requests.empty())throw std::runtime_error("profile_busy");
+                    settings.remove_profile(request.value("profile_id",std::string()));
+                }
+            }catch(const std::exception &exc){return {{"ok",false},{"error",safe_error(exc)}};}
+            return {{"ok",true}};
+        }
+        if(action=="profile_open")settings.require_profile(request.at("profile_id").get<std::string>());
+        else if(request.contains("profile_id"))throw std::runtime_error("unexpected_profile");
         if(action=="rename"){settings.rename(request.value("chat_id",std::string()),request.value("title",std::string()));return {{"ok",true}};}
-        if(action!="open"&&action!="new"&&action!="close"&&action!="previous"&&action!="select")throw std::runtime_error("unknown_action");
+        if(action!="open"&&action!="new"&&action!="close"&&action!="previous"&&action!="select"&&action!="profile_open")throw std::runtime_error("unknown_action");
         std::lock_guard<std::mutex> lock(mutex);
         if(action=="open"&&(phase=="connecting"||phase=="active"))return {{"ok",true},{"already_open",true}};
         if(action=="select"&&request.value("chat_id",std::string()).empty())throw std::runtime_error("missing_chat");

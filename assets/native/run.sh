@@ -1,7 +1,8 @@
 #!/bin/sh
-# Manual, reversible runtime. Nothing is added to firmware or boot scripts.
+# Reversible native runtime and recovery for stations with autostart enabled.
 set -eu
 BASE=/data/opt/alisa-standalone
+TOOLS=/data/opt/alisa-cli
 RUNTIME=/tmp/alisa-standalone
 umask 077
 mkdir -p "$RUNTIME"
@@ -15,21 +16,86 @@ owned_monitor() {
     case "$task_monitor_command" in *"$BASE/run.sh monitor"*) return 0 ;; *) return 1 ;; esac
 }
 
+runtime_lock() {
+    # Older firmware can still use the manual launcher without flock.
+    if command -v flock >/dev/null; then
+        exec 9>"$RUNTIME/lifecycle.lock"
+        flock 9
+    fi
+}
+
+log_event() {
+    logger -t alisa-native "$*" 2>/dev/null || true
+}
+
+start_monitor() {
+    if owned_monitor; then echo 'Standalone runtime is already started'; return 0; fi
+    # Avoid stealing the working PC bridge's Quasar profile.
+    for task_launcher_pid in $(pidof quasar_launcher2 || true); do
+        task_launcher_command=$(tr '\000' ' ' < "/proc/$task_launcher_pid/cmdline") || continue
+        case "$task_launcher_command" in
+            *'/data/opt/alice-voice/'*) echo 'Stop the PC bridge first' >&2; return 1 ;;
+        esac
+    done
+    # The child retains the lifecycle lock until it has registered its PID.
+    nohup sh "$BASE/run.sh" monitor >"$RUNTIME/daemon.log" 2>&1 </dev/null &
+    echo 'Standalone runtime is starting'
+}
+
+start_watchdog() {
+    if [ -f "$TOOLS/native-autostart" ] && command -v flock >/dev/null; then
+        nohup sh "$BASE/run.sh" watch >/dev/null 2>&1 </dev/null 9>&- &
+    fi
+}
+
+vpn_environment_ready() (
+    [ -r "$BASE/runtime.env" ] || exit 1
+    . "$BASE/runtime.env"
+    [ "${ALISA_VPN_REQUIRED:-0}" = 1 ] &&
+        [ "${ALISA_PROXY_URL:-}" = socks5h://127.0.0.1:18081 ] &&
+        [ "${ALISA_ICE_BIND_ADDRESS:-}" = 172.31.254.1 ] &&
+        [ "${LD_PRELOAD:-}" = "$TOOLS/mark.so" ] && [ -r "$TOOLS/mark.so" ]
+)
+
 case "${1:-}" in
     start)
-        if owned_monitor; then echo 'Standalone runtime is already started'; exit 0; fi
-        # Avoid stealing the working PC bridge's Quasar profile.
-        if pidof quasar_launcher2 >/dev/null; then
-            for task_launcher_pid in $(pidof quasar_launcher2); do
-                task_launcher_command=$(tr '\000' ' ' < "/proc/$task_launcher_pid/cmdline")
-                case "$task_launcher_command" in
-                    *'/data/opt/alice-voice/'*) echo 'Stop the PC bridge first' >&2; exit 1 ;;
-                esac
-            done
+        runtime_lock
+        start_watchdog
+        rm -f "$RUNTIME/recovery-paused"
+        start_monitor
+        ;;
+    watch-start)
+        start_watchdog
+        ;;
+    watch)
+        exec 8>"$RUNTIME/watchdog.lock"
+        flock -n 8 || exit 0
+        while [ -f "$TOOLS/native-autostart" ] && [ -x "$BASE/run.sh" ]; do
+            sleep 60
+            sh "$BASE/run.sh" recover 8>&- >/dev/null 2>&1 || true
+        done
+        ;;
+    recover)
+        command -v flock >/dev/null || exit 0
+        runtime_lock
+        [ -f "$TOOLS/native-autostart" ] &&
+            [ ! -e "$RUNTIME/recovery-paused" ] && [ ! -e "$RUNTIME/update-paused" ] || exit 0
+        owned_monitor && exit 0
+        # If the monitor was killed but the daemon survived, leave it running.
+        if "$BASE/bin/alisa-standalone" status "$BASE/state" 2>/dev/null |
+            grep -q '"agent_connected": true'; then
+            exit 0
         fi
-        nohup sh "$BASE/run.sh" monitor >"$RUNTIME/daemon.log" 2>&1 </dev/null &
-        echo $! > "$RUNTIME/monitor.pid"
-        echo 'Standalone runtime is starting'
+        if [ -f "$TOOLS/vpn-required" ] ||
+           grep -qx 'export ALISA_VPN_REQUIRED=1' "$BASE/runtime.env" 2>/dev/null; then
+            if ! vpn_environment_ready ||
+               ! "$TOOLS/vpn.sh" ready >/dev/null 2>&1; then
+                log_event 'watchdog waiting for required VPN'
+                exit 0
+            fi
+        fi
+        log_event 'watchdog attempting to start stopped GPT client'
+        start_monitor
         ;;
     monitor)
         task_child_pid=''
@@ -55,7 +121,9 @@ case "${1:-}" in
             rm -f "$RUNTIME/monitor.pid" "$RUNTIME/client.pid"
         }
         trap cleanup EXIT
-        trap 'exit 0' HUP INT TERM
+        trap '[ -e "$RUNTIME/recovery-paused" ] || log_event "launcher interrupted by signal"; exit 0' HUP INT TERM
+        printf '%s\n' "$$" > "$RUNTIME/monitor.pid"
+        exec 9>&-
         "$BASE/profile.sh" bridge
         (
             if [ -r "$BASE/runtime.env" ]; then . "$BASE/runtime.env"; fi
@@ -94,19 +162,33 @@ case "${1:-}" in
         echo "$task_child_pid" > "$RUNTIME/client.pid"
         task_wait=0
         while [ "$task_wait" -lt 40 ]; do
-            kill -0 "$task_child_pid" 2>/dev/null || exit 1
+            if ! kill -0 "$task_child_pid" 2>/dev/null; then
+                task_exit=0
+                wait "$task_child_pid" || task_exit=$?
+                log_event "GPT client exited during startup (status $task_exit)"
+                exit 1
+            fi
             if "$BASE/bin/alisa-standalone" status "$BASE/state" 2>/dev/null | grep -q '"agent_connected": true'; then
                 "$BASE/profile.sh" commit
                 echo 'Standalone runtime ready'
-                wait "$task_child_pid" || true
+                task_exit=0
+                wait "$task_child_pid" || task_exit=$?
+                log_event "GPT client exited (status $task_exit)"
                 exit 0
             fi
             sleep .5; task_wait=$((task_wait + 1))
         done
         echo 'Standalone startup timed out' >&2
+        log_event 'GPT client startup timed out'
         exit 1
         ;;
     stop)
+        runtime_lock
+        if [ "${2:-}" = --update ]; then
+            : > "$RUNTIME/update-paused"
+        else
+            : > "$RUNTIME/recovery-paused"
+        fi
         if owned_monitor; then
             kill -TERM "$task_monitor_pid"
             task_wait=0
@@ -118,5 +200,5 @@ case "${1:-}" in
     status)
         exec "$BASE/bin/alisa-standalone" status "$BASE/state"
         ;;
-    *) echo 'Usage: run.sh start|stop|status' >&2; exit 2 ;;
+    *) echo 'Usage: run.sh start|stop|status|watch-start' >&2; exit 2 ;;
 esac

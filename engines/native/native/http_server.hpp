@@ -14,15 +14,41 @@ inline const char *control_page=R"HTML(<!doctype html><html lang="ru"><meta char
 <style>body{font:17px system-ui;background:#101724;color:#edf2fc;max-width:650px;margin:36px auto;padding:0 18px}h1{font-size:27px}section{background:#1b2639;border-radius:18px;padding:22px;margin:18px 0}button,input,select{font:inherit;border-radius:10px;padding:12px;border:1px solid #52627e;margin:5px 0;background:#101724;color:inherit;box-sizing:border-box}button{cursor:pointer;background:#345ce0;border:0}button.secondary{background:#354159}label{display:block;margin-top:14px}select,input{width:100%}.row{display:flex;gap:10px;flex-wrap:wrap}small{color:#b4c1d8}pre{white-space:pre-wrap;word-break:break-word;font-size:12px}.error{color:#ffb6b6}</style>
 <h1>Чаты на Станции</h1><p id="phase">Подключение…</p>
 <section id="pair" hidden><p>Введите код сопряжения этой Станции.</p><input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="8"><button onclick="pair()">Подключиться</button><p id="pairError" class="error"></p></section>
-<main id="panel" hidden><section><div class="row"><button onclick="sendCommand('open')">Открыть чат</button><button onclick="sendCommand('new')">Новый чат</button><button class="secondary" onclick="sendCommand('close')">Вернуться к Алисе</button></div>
+<main id="panel" hidden><section>
+<label for="family">Семейный профиль</label><select id="family" onchange="showFamilyEditor()"></select>
+<button onclick="sendCommand('profile_open',{profile_id:byId('family').value})">Открыть чат профиля</button>
+<p id="greeting"></p>
+<div id="editFamily" hidden>
+<label for="familyRename">Имя выбранного профиля</label><input id="familyRename" maxlength="40">
+<div class="row"><button class="secondary" onclick="renameFamily()">Переименовать</button>
+<button class="secondary" onclick="removeFamily()">Удалить профиль</button></div>
+</div>
+<label for="familyName">Имя нового профиля</label><input id="familyName" maxlength="40">
+<button onclick="addFamily()">Добавить профиль</button><p id="familyError" class="error"></p>
+</section><section><div class="row"><button onclick="sendCommand('open')">Открыть чат</button><button onclick="sendCommand('new')">Новый чат</button><button class="secondary" onclick="sendCommand('close')">Вернуться к Алисе</button></div>
 <label for="chat">Разговор</label><select id="chat"></select><div class="row"><button onclick="sendCommand('select',{chat_id:byId('chat').value})">Открыть выбранный</button><button class="secondary" onclick="sendCommand('previous')">Предыдущий чат</button></div>
 <label for="title">Название выбранного разговора</label><input id="title" maxlength="60"><button class="secondary" onclick="sendCommand('rename',{chat_id:byId('chat').value,title:byId('title').value})">Сохранить название</button></section>
 <section><label for="voice">Голос</label><select id="voice"><option value="fathom">Arbor</option><option value="breeze">Breeze</option><option value="cove">Cove</option><option value="ember">Ember</option><option value="juniper">Juniper</option><option value="maple">Maple</option><option value="glimmer">Sol</option><option value="orbit">Spruce</option><option value="vale">Vale</option></select><button onclick="sendCommand('voice',{voice:byId('voice').value})">Сохранить голос</button><p><small>Новый голос применяется при следующем открытии разговора. Выбор сохраняется после выключения.</small></p><p id="account"></p></section>
 <p id="error" class="error"></p><small id="memory"></small><details><summary>Диагностика</summary><pre id="debug"></pre></details></main>
-<script>const byId=id=>document.getElementById(id);let lastChats='',lastVoice='',lastSelected='';
+<script>const byId=id=>document.getElementById(id);let lastChats='',lastVoice='',lastSelected='',lastFamily='',lastProfile='',editingFamily='';
+function showFamilyEditor(){
+ const select=byId('family'),option=select.selectedOptions[0];
+ byId('editFamily').hidden=!option||option.value==='default';
+ if(option&&editingFamily!==option.value){editingFamily=option.value;byId('familyRename').value=option.textContent}
+}
+async function renameFamily(){
+ await sendCommand('profile_rename',{profile_id:byId('family').value,name:byId('familyRename').value.trim()},'familyError');
+}
+async function removeFamily(){
+ const option=byId('family').selectedOptions[0];
+ if(option&&confirm('Удалить профиль «'+option.textContent+'» с колонки? Его чаты останутся в ChatGPT.'))
+  await sendCommand('profile_remove',{profile_id:option.value},'familyError');
+}
+async function addFamily(){if(await sendCommand('profile_add',{name:byId('familyName').value.trim()},'familyError'))byId('familyName').value=''}
 async function pair(){let r=await fetch('/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:byId('pin').value})});if(!r.ok)byId('pairError').textContent='Код не подошёл. Проверьте код и повторите позже.';else{byId('pin').value='';await update()}}
-async function sendCommand(action,extra={}){let r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});byId('error').textContent=r.ok?'':'Не удалось выполнить команду.';await update()}
+async function sendCommand(action,extra={},errorId='error'){let r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});let result=await r.json();let ok=r.ok&&result.ok!==false;byId(errorId).textContent=ok?'':({invalid_profile_name:'Введите имя на русском или английском.',duplicate_greeting:'Профиль с таким приветствием уже есть.',profile_limit:'Можно добавить до восьми профилей.',profile_busy:'Завершите разговор перед удалением профиля.',default_profile:'Профиль по умолчанию защищён.',profile_not_found:'Профиль уже удалён.'}[result.error]||'Не удалось выполнить команду.');await update();return ok}
 async function update(){try{let r=await fetch('/api/status');byId('pair').hidden=r.status!==401;byId('panel').hidden=!r.ok;if(!r.ok){byId('phase').textContent='Нужно сопряжение';return}let s=await r.json();let names={idle:'Обычная Алиса',connecting:'Подключаем ChatGPT…',active:'Разговор с ChatGPT',stopping:'Возвращаем Алису…'};byId('phase').textContent=names[s.phase]||s.phase;byId('account').textContent=s.login_saved?'Вход в ChatGPT сохранён на Станции.':'Нужен первоначальный вход в ChatGPT.';
+let family=JSON.stringify(s.settings.family);if(family!==lastFamily){lastFamily=family;let choice=byId('family').value;byId('family').replaceChildren(...s.settings.family.map(p=>{let o=document.createElement('option');o.value=p.id;o.textContent=p.name;return o}));byId('family').value=s.settings.family.some(p=>p.id===choice)?choice:s.settings.active_profile}if(s.settings.active_profile!==lastProfile){lastProfile=s.settings.active_profile;byId('family').value=lastProfile}showFamilyEditor();let current=s.settings.family.find(p=>p.id===lastProfile);byId('greeting').textContent=current?'Сейчас: '+current.name+(current.greeting?' · «Алиса, привет, это '+current.name+'»':''):'';
 let chats=JSON.stringify(s.settings.chats.map(c=>[c.id,c.title,c.confirmed]));if(chats!==lastChats){let choice=byId('chat').value;lastChats=chats;byId('chat').replaceChildren(...s.settings.chats.map(c=>{let o=document.createElement('option');o.value=c.id;o.textContent=c.title+(c.confirmed?'':' · ещё не подключён');return o}));byId('chat').value=s.settings.chats.some(c=>c.id===choice)?choice:s.settings.selected}if(s.settings.selected!==lastSelected){lastSelected=s.settings.selected;byId('chat').value=lastSelected}
 if(s.settings.voice!==lastVoice){lastVoice=s.settings.voice;byId('voice').value=lastVoice}if(document.activeElement!==byId('title')){let c=s.settings.chats.find(c=>c.id===byId('chat').value);byId('title').value=c?c.title:''}
 let errors={voice_daily_limit_reached:'Дневной лимит голосового ChatGPT исчерпан. Попробуйте после его сброса.',voice_session_ended:'ChatGPT завершил голосовой сеанс. Можно открыть его заново.',login_required:'Нужно снова войти в ChatGPT.',no_previous_chat:'Предыдущего чата пока нет.',native_focus_not_ready:'Не удалось получить аудиофокус колонки.',chat_account_mismatch:'Этот чат принадлежит другому аккаунту.',

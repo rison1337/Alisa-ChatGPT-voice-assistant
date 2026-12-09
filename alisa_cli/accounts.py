@@ -43,6 +43,14 @@ def archive_settings(station):
     settings=json.loads(raw.stdout);stamp=str(time.time_ns())
     station.put(NATIVE+'/state/account-history/'+stamp+'.json',raw.stdout)
     fresh={'version':1,'voice':settings.get('voice','cove'),'selected':'','previous':'','chats':[]}
+    if 'profiles' in settings:
+        if 'next_profile_id' in settings:
+            fresh['next_profile_id']=settings['next_profile_id']
+        fresh['active_profile']=settings.get('active_profile','default')
+        fresh['profiles']={
+            key:dict(profile,selected='',previous='',chats=[])
+            for key,profile in settings['profiles'].items()
+        }
     station.put(NATIVE+'/state/settings.json',json.dumps(fresh).encode())
 
 def verify_session(station,candidate):

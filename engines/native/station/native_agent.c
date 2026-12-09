@@ -209,32 +209,12 @@ static int request_music_pause(struct agent *a) {
 }
 
 #include "custom_commands.h"
+#include "command_text.h"
 
 int alice_native_command(const unsigned char *text, size_t length) {
     unsigned char normalized[1025];
-    size_t used = 0;
-    int space = 1;
-    for (size_t i = 0; i < length;) {
-        unsigned int c = text[i++];
-        if (c >= 0xc2 && c <= 0xdf && i < length && (text[i] & 0xc0) == 0x80)
-            c = ((c & 31) << 6) | (text[i++] & 63);
-        else if (c >= 128) return 0;
-        if (c >= 0x410 && c <= 0x42f) c += 32;
-        if (c == 0x401 || c == 0x451) c = 0x435;
-        if (c >= 0x430 && c <= 0x44f) {
-            if (used > sizeof(normalized) - 3) return 0;
-            normalized[used++] = 0xc0 | (c >> 6);
-            normalized[used++] = 0x80 | (c & 63);
-            space = 0;
-        } else if ((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')) {
-            if(used>=sizeof(normalized)-1)return 0;
-            normalized[used++]=(c>='A'&&c<='Z')?c+32:c;space=0;
-        } else if (!space && used < sizeof(normalized) - 1) {
-            normalized[used++] = ' '; space = 1;
-        }
-    }
-    if (space && used) --used;
-    normalized[used] = 0;
+    size_t used = normalize_command(text, length, normalized);
+    if (!used) return 0;
     char *value = (char *)normalized;
     const char marker[] = "алиса ", please[] = " пожалуйста";
     if (used >= sizeof(marker) - 1 && !memcmp(value, marker, sizeof(marker) - 1)) {
@@ -243,7 +223,9 @@ int alice_native_command(const unsigned char *text, size_t length) {
     if (used >= sizeof(please) - 1 && !memcmp(value + used - sizeof(please) + 1,
                                              please, sizeof(please) - 1))
         value[used - sizeof(please) + 1] = 0;
-    int custom=configured_command(value);if(custom>=0)return custom;
+    int custom=configured_command(value);if(custom>0)return custom;
+    int family=family_command(value);if(family)return family;
+    if(custom==0)return 0;
     if (!strcmp(value, "открой предыдущий чат") || !strcmp(value, "верни предыдущий чат")) return 4;
     if (!strcmp(value, "открой чат")) return 1;
     if (!strcmp(value, "создай чат") || !strcmp(value, "создай новый чат")) return 2;
@@ -453,7 +435,9 @@ static int start_focus_guard(struct agent *a, int lock, const struct local_addre
 static void command_event(struct agent *a, int command) {
     const char *label = command == 1 ? "open" : command == 2 ? "new" : command == 4 ? "previous" : "close";
     char text[100];
-    int n = snprintf(text, sizeof(text), "{\"event\":\"command\",\"action\":\"%s\"}\n", label);
+    int n = command >= 10
+        ? snprintf(text, sizeof(text), "{\"event\":\"command\",\"action\":\"profile_open\",\"profile_id\":\"%d\"}\n", command)
+        : snprintf(text, sizeof(text), "{\"event\":\"command\",\"action\":\"%s\"}\n", label);
     if (n > 0 && !output(1, text, (size_t)n)) stopping = 1;
     a->commands++;
 }
@@ -519,7 +503,7 @@ static int handle_state(struct agent *a, const unsigned char *data, size_t size)
     /* Every request consumed by chat must discard its queued native reply,
      * not just opening commands. STOP_CONVERSATION alone can leave that reply
      * queued until SPEAKING, when STOP_TTS is already audibly late. */
-    if (a->chat || action == 1 || action == 2 || action == 4) {
+    if (a->chat || action == 1 || action == 2 || action == 4 || action >= 10) {
         if (!clear_dialog_queue(a, id)) return 0;
     } else if (!alice_method(a, STOP_CONVERSATION)) return 0;
     a->recognizing = 0;

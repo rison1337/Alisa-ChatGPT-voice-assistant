@@ -94,8 +94,14 @@ def install(config,activate=True,dry_run=False):
                     saved[remote]=data.stdout if data.returncode==0 else None
                     if data.returncode==0:write_private(backup/hashlib.sha256(remote.encode()).hexdigest(),data.stdout)
         elif ui.interactive():ui.note('Все '+str(len(files))+' файлов клиента уже актуальны — копирование и перезапуск пропущены.','green')
-        if was_running and changed:
+        pause_recovery=bool(changed and not was_running and NATIVE+'/run.sh' in sizes)
+        if changed and was_running:
             with ui.activity('Останавливаю клиент для обновления'):stop(config)
+        elif pause_recovery:
+            try:s.run(NATIVE+'/run.sh stop --update')
+            except BaseException:
+                s.run('rm -f /tmp/alisa-standalone/update-paused',check=False)
+                raise
         try:
             if changed:
                 with ui.activity('Копирую изменённые файлы') as progress:
@@ -116,6 +122,8 @@ def install(config,activate=True,dry_run=False):
                 else:s.put(remote,data,0o700 if remote.endswith(('.sh','.so')) or '/bin/' in remote else 0o600)
             if was_running and changed:s.run(NATIVE+'/run.sh start',check=False)
             raise
+        finally:
+            if pause_recovery:s.run('rm -f /tmp/alisa-standalone/update-paused')
     if config['mode']=='native':
         from .devices import bundle
         config['native_bundle']=bundle()

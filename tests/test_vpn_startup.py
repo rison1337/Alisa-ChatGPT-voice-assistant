@@ -174,17 +174,19 @@ if sys.argv[1]=='start':n+=1;p.write_text(str(n));raise SystemExit(1 if n<={fail
 raise SystemExit(0 if n>{failures} else 1)
 ''',self.base)
         native=self.root/'native';native.mkdir()
-        self.tool('run.sh',f'from pathlib import Path;Path({str(self.root/"client-started")!r}).touch()\n',native)
+        self.tool('run.sh',f'from pathlib import Path;Path({str(self.root)!r}, "client-"+sys.argv[1]).touch()\n',native)
         for flag in ('vpn-autostart','vpn-required','native-autostart'):(self.base/flag).touch()
 
     def test_boot_retries_vpn_before_starting_native(self):
         self.boot_fixture(2)
         result=self.run_script('wait','boot.sh');self.assertEqual(result.returncode,0,result.stderr.decode())
         self.assertEqual((self.root/'boot-count').read_text(),'3')
-        self.assertTrue((self.root/'client-started').exists())
+        self.assertTrue((self.root/'client-start').exists())
+        self.assertFalse((self.root/'client-watch-start').exists())
 
     def test_boot_does_not_start_native_when_vpn_remains_unavailable(self):
         self.boot_fixture(10)
         self.assertNotEqual(self.run_script('wait','boot.sh').returncode,0)
-        self.assertFalse((self.root/'client-started').exists())
+        self.assertFalse((self.root/'client-start').exists())
+        self.assertTrue((self.root/'client-watch-start').exists())
         self.assertEqual((self.root/'boot-count').read_text(),'3')
