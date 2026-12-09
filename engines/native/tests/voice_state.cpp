@@ -22,6 +22,17 @@ int main(){
     assert(call.receive("goodbye",{{"reason","normal"}}));
     assert(call.error=="voice_server_internal_error");
 
+    VoiceServerState hangup;
+    assert(!hangup.receive("tool_update",{{"update_type","other"}}));
+    assert(!hangup.receive("tool_update",{{"update_type",true}}));
+    assert(!hangup.receive("tool_update",json::object()));
+    assert(hangup.can_start_audio(false));
+    assert(hangup.receive("tool_update",{{"update_type","hangup"}}));
+    assert(hangup.close==json({{"reason","hangup"}}));
+    assert(!hangup.can_start_audio(false));
+    assert(hangup.receive("goodbye",{{"reason","error"},{"detail","internal_error"}}));
+    assert(hangup.error.empty());
+
     for(auto mapping:{std::pair{"upstream_error","voice_server_upstream_error"},
                       std::pair{"server_error","voice_server_error"}}){
         VoiceServerState other;

@@ -24,7 +24,14 @@ def capture_gain_label(config):
     value=config.get('capture_gain','auto')
     if value=='auto':value='16' if config.get('model') in ('yandexmidi','cucumber') else 'off'
     return 'Выкл.' if value in ('off','1') else '16×' if value=='16' else value+'×'
-VOICES=('breeze','cove','ember','fathom','glimmer','juniper','maple','orbit','vale')
+VOICE_NAMES={
+    'fathom':'Arbor', 'breeze':'Breeze', 'cove':'Cove', 'ember':'Ember',
+    'juniper':'Juniper', 'maple':'Maple', 'glimmer':'Sol', 'orbit':'Spruce', 'vale':'Vale',
+    'viola':'Viola', 'rio':'Rio', 'aube':'Aube', 'rivage':'Rivage',
+    'sonna':'Sonna', 'miko':'Miko', 'leher':'Leher', 'neer':'Neer',
+    'himari':'Himari', 'rindo':'Rindō', 'haetsal':'Haetsal', 'hanul':'Hanul',
+    'tinta':'Tinta', 'arrullo':'Arrullo', 'bubbie':'Bubbie',
+}
 DEFAULT_PHRASES={'open':'открой чат','close':'закрой чат','new':'создай новый чат','previous':'открой предыдущий чат'}
 
 def write_private(path,value):

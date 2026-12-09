@@ -1,4 +1,4 @@
-import base64,ctypes,json,os,subprocess,tempfile,unittest
+import base64,ctypes,json,os,re,subprocess,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from alisa_cli import state,network,vless,autostart
@@ -9,6 +9,38 @@ def configured(mode):
  value=state.defaults(mode);value['host']='192.0.2.20';return value
 
 class ConfigTests(unittest.TestCase):
+ def test_voice_catalog_lists_all_public_names_without_a_station(self):
+  from alisa_cli import cli
+  expected=['Arbor','Breeze','Cove','Ember','Juniper','Maple','Sol','Spruce','Vale',
+            'Viola','Rio','Aube','Rivage','Sonna','Miko','Leher','Neer','Himari','Rindō',
+            'Haetsal','Hanul','Tinta','Arrullo','Bubbie']
+  with patch.object(cli,'load') as load,patch.object(cli.runtime,'status') as status,patch.object(cli.ui,'note') as note:
+   self.assertEqual(cli.main(['native','voice','list']),0)
+  load.assert_not_called();status.assert_not_called()
+  names=note.call_args_list[0].args[0].split(': ',1)[1].split(', ')
+  self.assertEqual(names,expected)
+  panel=(ROOT/'engines/native/native/http_server.hpp').read_text(encoding='utf-8')
+  voice_options=panel.split('<select id="voice">',1)[1].split('</select>',1)[0]
+  self.assertEqual(re.findall(r'<option value="([a-z]+)">([^<]+)</option>',voice_options),list(state.VOICE_NAMES.items()))
+ def test_voice_selector_preserves_ids_and_reports_public_names_otherwise(self):
+  from alisa_cli import cli
+  config=configured('native')
+  with patch.object(cli,'load',return_value=config),patch.object(cli.runtime,'status',return_value={'settings':{'voice':'fathom'}}), \
+       patch.object(cli.runtime,'native_action') as save,patch.object(cli.ui,'note') as note, \
+       patch.object(cli.ui,'select',return_value='glimmer') as select,patch('alisa_cli.winssh.prepare'):
+   self.assertEqual(cli.main(['native','voice']),0)
+   self.assertIn(('Arbor','fathom'),select.call_args.args[1]);self.assertEqual(select.call_args.kwargs['default'],'fathom')
+   save.assert_called_once_with(config,'voice','glimmer');self.assertIn('Sol',note.call_args.args[0])
+   save.reset_mock()
+   self.assertEqual(cli.main(['native','voice','Arbor']),0);save.assert_not_called()
+   self.assertEqual(cli.main(['native','voice','orbit']),0);save.assert_called_once_with(config,'voice','orbit')
+   self.assertIn('Spruce',note.call_args.args[0]);save.reset_mock()
+   self.assertEqual(cli.main(['native','voice','Arrullo']),0);save.assert_called_once_with(config,'voice','arrullo')
+   save.reset_mock()
+   self.assertEqual(cli.main(['native','voice','RINDŌ']),0);save.assert_called_once_with(config,'voice','rindo')
+   save.side_effect=RuntimeError('invalid_voice')
+   self.assertEqual(cli.main(['native','voice','Arrullo']),1)
+   self.assertIn('Обновите клиент на колонке',note.call_args.args[0])
  def test_capture_report_uses_live_counters_and_omits_personal_state(self):
   from alisa_cli import runtime
   report=runtime.capture_report({'phase':'active','open_source':'voice_command',

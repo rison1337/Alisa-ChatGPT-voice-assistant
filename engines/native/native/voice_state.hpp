@@ -23,7 +23,10 @@ struct VoiceServerState {
         if(ended)return true;
         if(kind=="state_update")
             last_state=code(payload,"new_state",{"listening","thinking","speaking","idle"});
-        if(kind=="goodbye"){
+        if(kind=="tool_update"&&code(payload,"update_type",{"hangup"})=="hangup"){
+            close={{"reason","hangup"}};
+            ended=true;
+        }else if(kind=="goodbye"){
             auto reason=code(payload,"reason",{"error","cap_reached","normal","client_request","timeout","session_expired"});
             auto detail=code(payload,"detail",{"internal_error","upstream_error","server_error","unauthorized",
                 "quota_exceeded","rate_limit_exceeded","invalid_session","invalid_model","unsupported_country"});

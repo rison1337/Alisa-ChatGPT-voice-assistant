@@ -598,6 +598,9 @@ public:
         result["success"]=!failed&&input_sent&&answer_blocks>8&&assistant_seen;
         if(listening_timed_out){result["end_reason"]="listening_timeout";result["success"]=true;}
         {std::lock_guard<std::mutex> lock(mutex);result["identity"]=identity;
+            if(server_state.close.value("reason",std::string())=="hangup"){
+                result["end_reason"]="hangup";result["success"]=true;
+            }
             if(!server_state.error.empty())result["error"]=server_state.error;
             else if(!input_sent&&!failed&&!stop_requested&&!stopping)result["error"]="probe_pcm_incomplete";
             if(options.probe&&options.probe_pcm.empty())result["synthetic_caption"]=probe_caption;}

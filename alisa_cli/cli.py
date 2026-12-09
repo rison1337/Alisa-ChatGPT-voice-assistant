@@ -1,5 +1,5 @@
 import argparse,copy,json,subprocess,sys,time
-from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,capture_gain_value,VOICES,load,save,validate
+from .state import ROOT,MODES,STYLES,STYLE_NAMES,LED_SCOPES,capture_gain_value,VOICE_NAMES,load,save,validate
 from . import doctor,network,runtime,autostart,accounts,vpn
 from . import ui,ssh_setup,dependencies
 from . import __version__,updates
@@ -313,8 +313,16 @@ def wizard(config):
             ui.note('Проверка голоса прервалась из-за ошибки внешнего компонента.','yellow')
     ui.note(('Обновление завершено.' if updating else 'Установка завершена.')+' Управление доступно в меню.','green')
 
+def show_voice_catalog():
+    ui.note('Голоса ChatGPT: '+', '.join(VOICE_NAMES.values()))
+    ui.note('Доступность дополнительных голосов Live зависит от аккаунта и региона.')
+
+
 def _main(argv=None):
     argv=list(sys.argv[1:] if argv is None else argv)
+    if argv==['native','voice','list']:
+        show_voice_catalog()
+        return 0
     from . import devices
     if not argv or argv[0] not in ('--version','-h','--help'):
         devices.enter('bridge' if argv and argv[0]=='bridge' else 'native',argv)
@@ -323,7 +331,8 @@ def _main(argv=None):
         except ui.Back:return 0
         except (KeyboardInterrupt,EOFError):return 130
         except (RuntimeError,ValueError,OSError,subprocess.SubprocessError) as error:ui.note(str(error),'red');return 1
-    parser=argparse.ArgumentParser(prog='alisa',description='Лайт 1/2, Мини 2/3, Станция 2 и экспериментальная Миди: нативный GPT. Мост — Linux, Лайт 2 и Мини 2.')
+    parser=argparse.ArgumentParser(prog='alisa',description='Лайт 1/2, Мини 2/3, Станция 2 и экспериментальная Миди: нативный GPT. Мост — Linux, Лайт 2 и Мини 2.',
+        epilog='native voice list — каталог голосов ChatGPT Live; native voice Arbor — выбрать голос.')
     parser.add_argument('--version',action='version',version=__version__)
     parser.add_argument('mode',nargs='?',choices=MODES)
     parser.add_argument('action',nargs='?',choices=['install','update','devices','start','run','stop','toggle','status','doctor','network','settings','autostart','login','logout','verify','vpn','ssh','voice','storage','uninstall','help'])
@@ -494,13 +503,24 @@ def _main(argv=None):
         elif action=='verify':show(verify_with_stun_retry(config))
         elif action=='voice':
             if mode!='native':raise ValueError('В браузерном мосте голос выбирается в настройках ChatGPT')
+            if args.operation:
+                requested=args.operation.casefold()
+                voice=next((key for key,name in VOICE_NAMES.items() if requested in (key,name.casefold())),None)
+                if voice is None:raise ValueError('Неизвестный голос')
             current=runtime.status(config).get('settings',{}).get('voice')
-            voice=args.operation or ui.select('Голос GPT (сохранится на колонке)',[(x,x) for x in VOICES],default=current)
-            if voice not in VOICES:raise ValueError('Неизвестный голос')
-            if voice==current:ui.note('Голос GPT: '+voice+'. Без изменений.')
+            if not args.operation:
+                voice=ui.select('Голос GPT (сохранится на колонке)',
+                    [(name,key) for key,name in VOICE_NAMES.items()],
+                    default=current if current in VOICE_NAMES else None)
+            name=VOICE_NAMES[voice]
+            if voice==current:ui.note('Голос GPT: '+name+'. Без изменений.')
             else:
-                runtime.native_action(config,'voice',voice)
-                ui.note('Голос GPT: '+voice+'. Сохранён для следующего разговора.','green')
+                try:runtime.native_action(config,'voice',voice)
+                except RuntimeError as error:
+                    if str(error)=='invalid_voice':
+                        raise RuntimeError('Обновите клиент на колонке, чтобы выбрать '+name+'.') from None
+                    raise
+                ui.note('Голос GPT: '+name+'. Сохранён для следующего разговора.','green')
         elif action=='ssh':setup_key(config)
         elif action=='vpn':
             if mode!='native':raise ValueError('VLESS настраивается в нативном режиме')
