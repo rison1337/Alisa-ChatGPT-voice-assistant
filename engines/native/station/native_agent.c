@@ -39,6 +39,7 @@ struct value { const unsigned char *data; size_t size; u64 number; int wire; };
 struct agent {
     int fd, chat, recognizing, output_active, native_state, pause_pending;
     int wire_fields;
+    int factory_focus_fallback, focus_feedback_seen;
     char listening[37], current_request[37], seen[64][37];
     unsigned int seen_count, commands, recognition_starts, speech_stops, native_speech_events, wake_blocks;
     unsigned int queue_clear_requests, music_pause_requests;
@@ -67,6 +68,7 @@ enum alice_method_kind {
     CANCEL_DIALOG_AND_CLEAR_QUEUE = 6,
     STOP_TTS = 14
 };
+enum { FOCUS_TIMEOUT_SECONDS = 5, FACTORY_FOCUS_GRACE_SECONDS = 1 };
 static volatile int stopping;
 static void stop_signal(int unused);
 
@@ -304,7 +306,8 @@ static int focus_start(struct agent *a, int slot) {
     a->focus_owned[slot] = 1;
     a->focus_input_at_start = a->native_inputs;
     a->focus_pending = slot;
-    a->focus_deadline = seconds() + 5;
+    a->focus_feedback_seen = 0;
+    a->focus_deadline = seconds() + FOCUS_TIMEOUT_SECONDS;
     return rpc(a, "AudioFilePlayerCapability", 12, method, n);
 }
 
@@ -334,6 +337,14 @@ static void focus_yield(struct agent *a) {
     status(a, "focus_yielded");
 }
 
+static void focus_activate(struct agent *a, int slot, int confirmed) {
+    a->focus_current = slot; a->focus_pending = -1; a->focus_ready = 1;
+    a->focus_session_ready = 1;
+    a->focus_recovering = a->focus_wait_idle = a->focus_retries = 0;
+    if (confirmed) a->focus_acquires++;
+    status(a, confirmed ? "focus" : "factory_focus_fallback");
+}
+
 static int handle_focus(struct agent *a, const unsigned char *data, size_t size) {
     struct value event, directive_event, directive, request, audio, flag, completed;
     if (!a->focus_enabled || !bytes_field(data, size, 17, &event) ||
@@ -358,12 +369,9 @@ static int handle_focus(struct agent *a, const unsigned char *data, size_t size)
     if (!bytes_field(event.data, event.size, 3, &audio) ||
         int_field(audio.data, audio.size, 1) != 6 ||
         !field(audio.data, audio.size, 17, &flag) || flag.wire != 0) return 1;
+    if (slot == a->focus_pending) a->focus_feedback_seen = 1;
     if (slot == a->focus_pending && flag.number == 1) {
-        a->focus_current = slot; a->focus_pending = -1; a->focus_ready = 1;
-        a->focus_session_ready = 1;
-        a->focus_recovering = a->focus_wait_idle = a->focus_retries = 0;
-        a->focus_acquires++;
-        status(a, "focus");
+        focus_activate(a, slot, 1);
     } else if (slot == a->focus_current && flag.number == 1 && !a->focus_ready) {
         a->focus_ready = 1;
         a->focus_recovering = a->focus_wait_idle = 0;
@@ -380,7 +388,15 @@ static int handle_focus(struct agent *a, const unsigned char *data, size_t size)
 static int focus_tick(struct agent *a) {
     if (!a->focus_enabled || !a->chat) return 1;
     if (a->focus_pending >= 0) {
-        if (seconds() >= a->focus_deadline) {
+        double now = seconds();
+        /* The verified factory build may omit focus feedback. Allow an idle
+         * initial acquisition after the grace period, before normal expiry. */
+        if (a->factory_focus_fallback && !a->focus_session_ready &&
+            !a->focus_feedback_seen && a->native_state == 0 &&
+            now >= a->focus_deadline - (FOCUS_TIMEOUT_SECONDS - FACTORY_FOCUS_GRACE_SECONDS) &&
+            now < a->focus_deadline) {
+            focus_activate(a, a->focus_pending, 0);
+        } else if (now >= a->focus_deadline) {
             if (!a->focus_session_ready) focus_fail(a);
             else if (a->native_state == 0) {
                 focus_release(a);
@@ -632,11 +648,13 @@ __attribute__((constructor)) static void run_agent(void) {
     struct local_address address =
         {2, (unsigned short)((port >> 8) | (port << 8)), {127,0,0,1}, {0}};
     struct agent a = {0}; a.fd = -1; a.native_state = -1;
-    /* Keep all validated retail installs on their existing wire protocol.
-     * Factory fields are opt-in until focus/commands are checked on hardware. */
+    /* Factory fields and the initial focus fallback are separate opt-ins. */
     const char *wire = getenv("ALICE_NATIVE_WIRE_FORMAT");
     if (wire && !strcmp(wire, "fields")) a.wire_fields = 1;
     else if (wire && strcmp(wire, "wrapped")) _exit(2);
+    const char *factory_fallback = getenv("ALICE_NATIVE_FACTORY_FOCUS_FALLBACK");
+    a.factory_focus_fallback = a.wire_fields && factory_fallback &&
+        !strcmp(factory_fallback, "1");
     a.tts_gate_file = getenv("ALICE_TTS_GATE_FILE");
     a.focus_current = a.focus_pending = -1;
     a.focus_guard_fd = -1;

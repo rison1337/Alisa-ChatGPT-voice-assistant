@@ -45,6 +45,7 @@ def field(key,data):return number(key*8+2)+number(len(data))+data
 @unittest.skipUnless(sys.platform=='linux' and shutil.which('clang'),'Linux host C compiler')
 class NativeMusic(unittest.TestCase):
     wire_format='wrapped'
+    factory_focus_fallback='1'
     @classmethod
     def setUpClass(cls):
         cls.build=tempfile.TemporaryDirectory();cls.library=Path(cls.build.name)/'agent.so'
@@ -62,7 +63,8 @@ class NativeMusic(unittest.TestCase):
             env={**os.environ,'LD_PRELOAD':str(self.library),'ALICE_NATIVE_AGENT':'1','ALICE_NATIVE_FOCUS':'1',
                  'ALICE_NATIVE_PORT':str(self.server.getsockname()[1]),'ALICE_NATIVE_LOCK':str(root/'lock'),
                  'ALICE_TTS_GATE_FILE':str(root/'lease'),'ALICE_FOCUS_TEMPLATE':str(template),'ALICE_FOCUS_DIRECTORY':str(root),
-                 'ALICE_NATIVE_WIRE_FORMAT':self.wire_format})
+                 'ALICE_NATIVE_WIRE_FORMAT':self.wire_format,
+                 'ALICE_NATIVE_FACTORY_FOCUS_FALLBACK':self.factory_focus_fallback})
         self.addCleanup(self.cleanup)
         self.peer,_=self.server.accept();self.peer.settimeout(1);self.addCleanup(self.peer.close)
         ready=self.message();self.assertEqual(ready['event'],'ready')
@@ -109,16 +111,36 @@ class NativeMusic(unittest.TestCase):
         if self.wire_format=='fields':return field(kind,payload)
         return field(252,payload)+number(253*8)+number(kind)
 
+    def focus_feedback(self,request,granted):
+        directive=field(4,request)
+        event=field(1,field(1,directive))+field(3,number(8)+number(6)+number(17*8)+number(granted))
+        envelope=self.envelope(210,field(7,b'AudioFilePlayerCapability')+field(17,event))
+        self.peer.sendall(len(envelope).to_bytes(4,'little')+envelope)
+
     def test_focus_event_in_selected_format_grants_only_our_request(self):
         self.state(0);self.control('CHAT');self.assert_pause()
         play=fields(self.rpc()[12]);request=fields(play[4])[4]
-        directive=field(4,request)
-        event=field(1,field(1,directive))+field(3,number(8)+number(6)+number(17*8)+number(1))
-        envelope=self.envelope(210,field(7,b'AudioFilePlayerCapability')+field(17,event))
-        self.peer.sendall(len(envelope).to_bytes(4,'little')+envelope)
+        self.focus_feedback(request,1)
         report=self.message();self.assertEqual(report['event'],'focus');self.assertEqual(report['focus_ready'],1)
         self.assertEqual(self.control('IDLE')['focus_ready'],0)
         self.assertEqual(self.rpc()[7],b'AudioFilePlayerCapability')
+
+    def test_missing_focus_feedback_requires_fields_and_opt_in(self):
+        self.state(0)
+        self.assertEqual(self.control('CHAT')['focus_ready'],0)
+        self.assert_pause()
+        play=fields(self.rpc()[12])
+        if self.wire_format!='fields' or self.factory_focus_fallback!='1':
+            self.assertFalse(select.select([self.process.stdout],[],[],1.5)[0])
+            self.assertEqual(self.control('PING')['focus_ready'],0)
+        else:
+            report=self.message()
+            self.assertEqual(report['event'],'factory_focus_fallback')
+            self.assertEqual(report['focus_ready'],1)
+            self.assertEqual(report['focus_acquires'],0)
+        self.assertEqual(self.control('IDLE')['focus_ready'],0)
+        stop=fields(self.rpc()[12])
+        self.assertEqual((stop[1],stop[2]),(1,play[2]))
 
     def test_recognized_command_uses_selected_format_for_queue_clear(self):
         request=field(1,'открой чат'.encode())+number(16)+number(1)+number(32)+number(1)
@@ -211,3 +233,30 @@ class NativeMusic(unittest.TestCase):
 
 class NativeFields(NativeMusic):
     wire_format='fields'
+    factory_focus_fallback=''
+
+
+class NativeFactoryFocus(NativeFields):
+    factory_focus_fallback='1'
+
+    def test_denied_focus_does_not_start_fallback(self):
+        self.state(0)
+        self.control('CHAT')
+        self.assert_pause()
+        request=fields(fields(self.rpc()[12])[4])[4]
+        self.focus_feedback(request,0)
+        self.assertFalse(select.select([self.process.stdout],[],[],1.5)[0])
+        self.assertEqual(self.control('PING')['focus_ready'],0)
+        self.focus_feedback(request,1)
+        self.assertEqual(self.message()['event'],'focus')
+
+    def test_busy_alice_does_not_start_fallback_until_idle(self):
+        self.state(3)
+        self.control('CHAT')
+        self.rpc()
+        self.assertFalse(select.select([self.process.stdout],[],[],1.5)[0])
+        self.assertEqual(self.control('PING')['focus_ready'],0)
+        envelope=self.envelope(3,number(8)+number(0))
+        self.peer.sendall(len(envelope).to_bytes(4,'little')+envelope)
+        self.assert_pause()
+        self.assertEqual(self.message()['event'],'factory_focus_fallback')
