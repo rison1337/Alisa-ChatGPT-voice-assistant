@@ -57,6 +57,22 @@ def status(config):
     except (OSError,ValueError,TypeError):pass
     return {'mode':'bridge',**result}
 
+def capture_report(current):
+    audio=current.get('audio') or current.get('last_call',{})
+    native=current.get('native',{})
+    counts=('microphone_frames','microphone_nonzero','microphone_read_errors','muted_frames','sent','received','audible_blocks')
+    report={key:audio[key] for key in counts if type(audio.get(key)) is int}
+    report.update({key:audio[key] for key in ('microphone_bound','channel_open','open_cue_played') if type(audio.get(key)) is bool})
+    report.update({key:native[key] for key in ('focus_ready','native_state','commands') if type(native.get(key)) is int})
+    report['phase']=current['phase'] if current.get('phase') in ('idle','connecting','active','stopping','stopped') else 'unknown'
+    source=current.get('open_source')
+    if source in ('voice_command','control'):report['open_source']=source
+    error=current.get('error')
+    if error:
+        known=('microphone_setup_failed','microphone_bind_failed','native_focus_not_ready','station_agent_unavailable')
+        report['error']=error if error in known else 'other'
+    return report
+
 def native_environment(config):
     style=config['led'] if supports_lighting(config.get('model')) else 'off'
     lines=['export ALISA_LED_STYLE='+shlex.quote(style)]

@@ -41,9 +41,11 @@ display_volume() {
 display_clock() {
     # Anchor is sampled from the real clock before taking ownership. This
     # preserves the device's displayed timezone, independent of system UTC.
-    IFS=' ' read -r display_epoch display_minutes display_brightness display_blank < "$1" || return 1
-    case "$display_epoch:$display_minutes:$display_brightness:$display_blank" in *[!0-9:]*) return 1;; esac
+    IFS=' ' read -r display_epoch display_minutes display_brightness display_blank display_degree < "$1" || return 1
+    display_degree=${display_degree:-0}
+    case "$display_epoch:$display_minutes:$display_brightness:$display_blank:$display_degree" in *[!0-9:]*) return 1;; esac
     [ "$display_minutes" -lt 1440 ] && [ "$display_brightness" -le 255 ] || return 1
+    [ "$display_degree" -eq 0 ] || [ "$display_degree" -eq "$display_brightness" ] || return 1
     display_now=${ALISA_CLOCK_EPOCH_SECONDS:-$(date +%s)}
     case "$display_now" in ''|*[!0-9]*) return 1;; esac
     display_total=$(( (display_minutes + display_now / 60 - display_epoch) % 1440 ))
@@ -52,7 +54,8 @@ display_clock() {
     display_minute=$((display_total % 60))
     display_time=$(printf '%02d%02d' "$display_hour" "$display_minute")
     if [ "$display_blank" = 1 ] && [ "$display_hour" -lt 10 ]; then display_time=" ${display_time#?}"; fi
-    display_build "$display_time" "$display_brightness" 1
+    display_build "$display_time" "$display_brightness" 1 || return 1
+    display_values="${display_values% *} $display_degree"
 }
 display_apply_changes() {
     display_prefix=$2

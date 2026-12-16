@@ -4,6 +4,8 @@
 
 ## На каком этапе закрывается разговор
 
+Для сравнения открытия голосовой фразой и через CLI выполните `alisa native status capture` во время каждого разговора. Поле `open_source` различает голосовую команду и управление через CLI или панель. `microphone_bound` показывает, открылся ли сокет, а `microphone_frames` и `microphone_read_errors` показывают, поступают ли в него кадры. Если `microphone_frames` растёт, а `microphone_nonzero` остаётся нулём, проверьте `muted_frames`. После закрытия команда показывает счётчики последнего разговора. В выводе нет аудиоданных, переписки, адресов и идентификаторов. [Мини 2, issue #27](https://github.com/rison1337/Alisa-ChatGPT-voice-assistant/issues/27)
+
 Клиент с `voice_diagnostics_revision: 1` в команде `info` сохраняет диагностические
 поля и при отказе до начала передачи звука. Их можно посмотреть в `last_call`
 результата `alisa native status`:

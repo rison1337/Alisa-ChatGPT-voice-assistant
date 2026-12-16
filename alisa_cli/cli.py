@@ -393,8 +393,10 @@ def _main(argv=None):
         elif action=='stop':runtime.stop(config);ui.note('Остановлено; штатная Алиса восстановлена.','green')
         elif action=='status':
             s=runtime.status(config)
-            if s.get('error'):s['error_message']=friendly(s['error'])
-            show(s)
+            if mode=='native' and args.operation=='capture':show(runtime.capture_report(s))
+            else:
+                if s.get('error'):s['error_message']=friendly(s['error'])
+                show(s)
         elif action=='doctor':show(doctor.inspect(config))
         elif action=='network':show(network.check(config))
         elif action=='storage':

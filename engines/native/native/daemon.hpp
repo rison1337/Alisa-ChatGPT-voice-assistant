@@ -22,6 +22,7 @@ class VoiceDaemon {
     std::string led_style=indicator_environment_style();
     std::atomic<bool> preparing_cancel{false};unsigned long generation=0;
     json last_stats=json::object();unsigned int calls=0;
+    bool opened_by_voice=false;
     void close_cue(){
         if(test_mode||stopping||ending)return;
         try{
@@ -40,6 +41,7 @@ class VoiceDaemon {
                 changed.wait_for(lock,std::chrono::seconds(1),[&]{return !requests.empty()||ending||stopping;});
                 if(ending||stopping)break;if(requests.empty())continue;
                 request=std::move(requests.front());requests.pop_front();
+                opened_by_voice=request.value("_voice_command",false);
                 phase="connecting";error.clear();last_stats=json::object();preparing_cancel=false;
             }
             std::string action=request.value("action",std::string());
@@ -115,7 +117,7 @@ public:
             fs::copy_file(base/"focus-0.wav",runtime_directory/"focus-0.wav",fs::copy_options::overwrite_existing);
             agent=std::make_unique<StationAgent>(base,[this](const json &event){
                 auto name=event.value("event",std::string());
-                if(name=="command")submit({{"action",event.value("action",std::string())}});
+                if(name=="command")submit({{"action",event.value("action",std::string())}},true);
                 if(name=="wake"){
                     std::shared_ptr<VoiceCall> active;{std::lock_guard<std::mutex> lock(mutex);active=call;}
                     if(active)active->interrupt();
@@ -140,7 +142,9 @@ public:
     }
     json status(){
         json info;std::shared_ptr<VoiceCall> active;
-        {std::lock_guard<std::mutex> lock(mutex);info={{"phase",phase},{"error",error},{"calls",calls},{"last_call",last_stats},{"led_style",led_style}};active=call;}
+        {std::lock_guard<std::mutex> lock(mutex);info={{"phase",phase},{"error",error},{"calls",calls},{"last_call",last_stats},{"led_style",led_style}};
+            if(calls||phase!="idle"||!error.empty())info["open_source"]=opened_by_voice?"voice_command":"control";
+            active=call;}
         if(active)info["audio"]=active->stats();
         info["rss_kib"]=rss_kib();info["pid"]=getpid();info["test_mode"]=test_mode;
         info["agent_connected"]=test_mode||(agent&&agent->connected());
@@ -154,7 +158,7 @@ public:
         for(auto &chat:preferences["chats"]){chat.erase("conversation_id");chat.erase("parent_message_id");chat.erase("voice_session_id");chat.erase("account_id");}
         info["settings"]=preferences;return info;
     }
-    json submit(const json &request){
+    json submit(const json &request,bool voice_command=false){
         const std::string action=request.value("action",std::string());
         if(action=="check"){
             std::shared_ptr<VoiceCall> active;
@@ -178,7 +182,7 @@ public:
         requests.clear();
         if(action=="close"){
             if(agent)agent->idle();phase=call?"stopping":"idle";
-        }else {error.clear();json queued=request;queued["_generation"]=generation;requests.push_back(std::move(queued));}
+        }else {error.clear();json queued=request;queued["_generation"]=generation;queued["_voice_command"]=voice_command;requests.push_back(std::move(queued));}
         changed.notify_all();return {{"ok",true},{"queued",true}};
     }
     void serve(){
