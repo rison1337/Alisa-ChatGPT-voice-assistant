@@ -15,6 +15,7 @@ def files():
     selected+=list((ROOT/'alisa_cli/_vendor').rglob('*'))
     selected+=list((ROOT/'assets').rglob('*'))
     selected+=list((ROOT/'station').glob('*'))
+    selected+=list((ROOT/'volume-trigger').glob('*'))
     selected+=list((ROOT/'tests').glob('test_*.py'))
     selected+=list((ROOT/'tests').glob('check_*.c'))
     selected+=list((ROOT/'engines/native/station').glob('*.c'))

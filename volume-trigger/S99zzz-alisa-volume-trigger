@@ -1,0 +1,12 @@
+#!/bin/sh
+# Автозапуск обходного триггера громкости после Alisa Voice.
+case "${1:-}" in
+    start|stop|status)
+        /bin/sh /data/opt/alisa-volume-trigger/service.sh "$1"
+        ;;
+    restart)
+        /bin/sh /data/opt/alisa-volume-trigger/service.sh stop
+        /bin/sh /data/opt/alisa-volume-trigger/service.sh start
+        ;;
+    *) exit 2 ;;
+esac
