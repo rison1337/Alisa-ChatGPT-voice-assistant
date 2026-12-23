@@ -38,7 +38,7 @@ extern int link(const char *, const char *);
 struct value { const unsigned char *data; size_t size; u64 number; int wire; };
 struct agent {
     int fd, chat, recognizing, output_active, native_state, pause_pending;
-    int wire_fields;
+    int wire_fields, legacy_state;
     char listening[37], current_request[37], seen[64][37];
     unsigned int seen_count, commands, recognition_starts, speech_stops, native_speech_events, wake_blocks;
     unsigned int queue_clear_requests, music_pause_requests;
@@ -65,7 +65,8 @@ static const char *focus_paths[2] = {
 enum alice_method_kind {
     STOP_CONVERSATION = 3,
     CANCEL_DIALOG_AND_CLEAR_QUEUE = 6,
-    STOP_TTS = 14
+    STOP_TTS = 14,
+    SUBSCRIBE_ALICE_LISTENER = 30
 };
 static volatile int stopping;
 static void stop_signal(int unused);
@@ -550,13 +551,23 @@ static int handle_frame(struct agent *a, const unsigned char *data, size_t size)
     struct value ignored;
     if (!field(state.data, state.size, 0, &ignored)) return 1;
     if (kind == 210) {
-        struct value object;
+        struct value object, listener, alice_state;
         const char name[] = "AudioFilePlayerCapability";
-        if (bytes_field(state.data, state.size, 7, &object) &&
-            object.size == sizeof(name) - 1 && !memcmp(object.data, name, object.size))
+        const char alice[] = "AliceCapability";
+        if (!bytes_field(state.data, state.size, 7, &object)) return 1;
+        if (object.size == sizeof(name) - 1 && !memcmp(object.data, name, object.size))
             return handle_focus(a, state.data, state.size);
+        if (!a->legacy_state && object.size == sizeof(alice) - 1 &&
+            !memcmp(object.data, alice, object.size) &&
+            bytes_field(state.data, state.size, 18, &listener) &&
+            field(listener.data, listener.size, 0, &ignored) &&
+            int_field(listener.data, listener.size, 1) == 0 &&
+            bytes_field(listener.data, listener.size, 2, &alice_state) &&
+            field(alice_state.data, alice_state.size, 0, &ignored))
+            return handle_state(a, alice_state.data, alice_state.size);
         return 1;
     }
+    a->legacy_state = 1;
     return handle_state(a, state.data, state.size);
 }
 
@@ -649,6 +660,9 @@ __attribute__((constructor)) static void run_agent(void) {
         a.fd = -1; poll(0, 0, 250);
     }
     if (a.fd < 0) _exit(2);
+    if (!a.wire_fields && !alice_method(&a, SUBSCRIBE_ALICE_LISTENER)) {
+        close(a.fd); close(lock); _exit(2);
+    }
     if (a.focus_enabled) {
         struct timespec stamp;
         if (clock_gettime(1, &stamp) < 0) _exit(2);

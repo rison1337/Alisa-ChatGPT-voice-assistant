@@ -22,6 +22,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
     async def test_repeated_native_and_web_closes_restore_alice_without_duplicate_cancel(self):
         capture = False
         connected = asyncio.Event()
+        subscribed = False
         methods = []
         pauses = []
         fail_focus = False
@@ -32,7 +33,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         peer = None
 
         async def receive(reader, writer):
-            nonlocal peer, last_focus_request
+            nonlocal peer, last_focus_request, subscribed
             peer = writer
             connected.set()
             try:
@@ -40,7 +41,11 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
                     size = int.from_bytes(await reader.readexactly(4), 'little')
                     remote = fields(fields(await reader.readexactly(size))[252])
                     if remote.get(7) == b'AliceCapability':
-                        methods.append(fields(remote[8])[1])
+                        kind = fields(remote[8])[1]
+                        if kind == 30:
+                            subscribed = True
+                            continue
+                        methods.append(kind)
                         writer.write(state_frame(0))  # Cancel completes stock input.
                         await writer.drain()
                     elif remote.get(7) == b'PlaybackControlCapability':
@@ -127,7 +132,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
                         except (FileNotFoundError, ValueError):
                             return {}
 
-                    await until(lambda: status().get('native_events_connected'))
+                    await until(lambda: status().get('native_events_connected') and subscribed)
                     for index, action in enumerate(['open', 'close', 'open', 'close'], 1):
                         await asyncio.sleep(2.1 if index > 1 else 0)
                         request = f'00000000-0000-4000-8000-{index:012d}'
