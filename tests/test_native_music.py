@@ -67,6 +67,9 @@ class NativeMusic(unittest.TestCase):
         self.peer,_=self.server.accept();self.peer.settimeout(1);self.addCleanup(self.peer.close)
         ready=self.message();self.assertEqual(ready['event'],'ready')
         self.assertEqual(ready['wire_format'],self.wire_format)
+        if self.wire_format=='wrapped':
+            subscribe=self.rpc()
+            self.assertEqual((subscribe[7],fields(subscribe[8])[1]),(b'AliceCapability',30))
 
     def cleanup(self):
         if self.process.poll() is None:
@@ -206,6 +209,48 @@ class NativeMusic(unittest.TestCase):
     def test_stock_music_is_untouched_until_chat_is_opened(self):
         for value in (1,3,0):self.state(value)
         self.assertEqual(self.control('PING')['music_pause_requests'],0)
+        self.assertFalse(select.select([self.peer],[],[],.05)[0])
+
+    def listener_envelope(self,state_payload,method_kind=0):
+        listener=number(8)+number(method_kind)
+        if state_payload is not None:listener+=field(2,state_payload)
+        return self.envelope(210,field(7,b'AliceCapability')+field(18,listener))
+
+    def test_remoting_alice_listener_delivers_state_and_voice_commands(self):
+        if self.wire_format!='wrapped':return
+        idle=self.listener_envelope(number(8)+number(0))
+        self.peer.sendall(len(idle).to_bytes(4,'little')+idle)
+        deadline=time.monotonic()+2
+        while time.monotonic()<deadline:
+            if self.control('PING')['native_state']==0:break
+        else:self.fail('Agent did not consume Remoting IDLE state')
+        # Non-state AliceCapabilityListenerMethod events must never mutate native_state.
+        tts_done=self.listener_envelope(None,method_kind=1)
+        busy_ignored=self.listener_envelope(number(8)+number(3),method_kind=6)
+        for ignored_frame in (tts_done,busy_ignored):
+            self.peer.sendall(len(ignored_frame).to_bytes(4,'little')+ignored_frame)
+            time.sleep(.02)
+            self.assertEqual(self.control('PING')['native_state'],0)
+        request=field(1,'открой чат'.encode())+number(16)+number(1)+number(32)+number(1)
+        state=number(8)+number(3)+field(7,b'00000000-0000-4000-8000-000000000380')+field(15,request)
+        open_frame=self.listener_envelope(state)
+        self.peer.sendall(len(open_frame).to_bytes(4,'little')+open_frame)
+        self.assertEqual(self.message(),{'event':'command','action':'open'})
+        clear=self.rpc()
+        self.assertEqual((clear[7],fields(clear[8])[1]),(b'AliceCapability',6))
+        self.assertEqual(self.control('PING')['commands'],1)
+
+    def test_legacy_state_broadcast_suppresses_duplicate_remoting_listener_events(self):
+        if self.wire_format!='wrapped':return
+        self.state(0)
+        self.control('CHAT');self.assert_pause()
+        self.assertEqual(self.rpc()[7],b'AudioFilePlayerCapability')
+        speaking_legacy=self.envelope(3,number(8)+number(2))
+        speaking_remoting=self.listener_envelope(number(8)+number(2))
+        self.peer.sendall(len(speaking_legacy).to_bytes(4,'little')+speaking_legacy)
+        self.assertEqual(fields(self.rpc()[8])[1],14)
+        self.peer.sendall(len(speaking_remoting).to_bytes(4,'little')+speaking_remoting)
+        self.assertEqual(self.control('PING')['speech_stops'],1)
         self.assertFalse(select.select([self.peer],[],[],.05)[0])
 
 

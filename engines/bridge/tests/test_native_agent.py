@@ -27,6 +27,15 @@ def state_frame(state, text='', request='00000000-0000-4000-8000-000000000001', 
     return len(data).to_bytes(4, 'little') + data
 
 
+def listener_state_frame(state, text='', request='00000000-0000-4000-8000-000000000001', final=False, method_kind=0):
+    recognition = byte_field(1, text.encode()) + integer(2, int(final)) + integer(4, 1)
+    alice_state = integer(1, state) + byte_field(7, request.encode()) + byte_field(15, recognition)
+    listener = integer(1, method_kind) + byte_field(2, alice_state)
+    remote = byte_field(7, b'AliceCapability') + byte_field(18, listener)
+    data = byte_field(252, remote) + integer(253, 210)
+    return len(data).to_bytes(4, 'little') + data
+
+
 class NativeAgent(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -47,6 +56,7 @@ class NativeAgent(unittest.TestCase):
         self.peer.settimeout(.2)
         self.addCleanup(self.peer.close)
         self.assertEqual(self.message()['event'], 'ready')
+        self.assertEqual(self.method()[1], 30)
 
     def cleanup(self):
         if self.proc.poll() is None:
@@ -271,6 +281,25 @@ class NativeAgent(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.peer.recv(1)
         self.assertEqual(self.control('PING')['commands'], 0)
+
+    def test_remoting_listener_frame_opens_and_closes_chat_without_type_3_broadcast(self):
+        self.peer.sendall(listener_state_frame(0, method_kind=1))
+        self.assertEqual(self.control('PING')['native_state'], -1)
+        self.peer.sendall(listener_state_frame(0))
+        self.wait_state(0)
+        open_req = '00000000-0000-4000-8000-000000000380'
+        self.peer.sendall(listener_state_frame(1, 'открой чат', request=open_req, final=False))
+        with self.assertRaises(TimeoutError):
+            self.peer.recv(1)
+        self.peer.sendall(listener_state_frame(3, 'открой чат', request=open_req, final=True))
+        method = self.method()
+        self.assertEqual((method[1], method[10]), (6, open_req.encode()))
+        self.assertEqual(self.message(), {'event': 'command', 'action': 'open'})
+        self.control('CHAT')
+        close_req = '00000000-0000-4000-8000-000000000381'
+        self.peer.sendall(listener_state_frame(3, 'закрой чат', request=close_req, final=True))
+        self.assertEqual(self.method()[1], 6)
+        self.assertEqual(self.message(), {'event': 'command', 'action': 'close'})
 
 
 class NativeIntents(unittest.TestCase):

@@ -60,6 +60,9 @@ class NativeFocus(unittest.TestCase):
         self.peer.settimeout(2)
         self.addCleanup(self.peer.close)
         self.assertEqual(self.message()['event'], 'ready')
+        size = int.from_bytes(self.exact(4), 'little')
+        subscribe = fields(fields(self.exact(size))[252])
+        self.assertEqual((subscribe[7], fields(subscribe[8])[1]), (b'AliceCapability', 30))
 
     def cleanup(self):
         if self.proc.poll() is None:
