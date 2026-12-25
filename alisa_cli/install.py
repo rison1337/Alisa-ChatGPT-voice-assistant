@@ -27,6 +27,11 @@ def native_files(station,model=None):
     launch=json.loads(station.text('cat /system/vendor/quasar/launch.json'))
     quasar=json.loads(station.text('cat /system/vendor/quasar/quasar.cfg'))
     launch,quasar=module.profiles(launch,quasar,model)
+    # Opt in per station. Only adjust the client's processed microphone copy.
+    if model=='bergamot' and station.config.get('bergamot_capture_gain')==16:
+        task=next(t for node in launch['nodes'] for t in node['tasks'] if '--platformd' in t.get('arg',[]))
+        task['envs']=[v for v in task['envs'] if not v.startswith('ALICE_CAPTURE_GAIN=')]
+        task['envs'].append('ALICE_CAPTURE_GAIN=16')
     files[NATIVE+'/launch.bridge.json']=json.dumps(launch).encode()
     files[NATIVE+'/quasar.speech.json']=json.dumps(quasar).encode()
     files[NATIVE+'/tts-asound.conf']=b'</usr/share/alsa/alsa.conf>\npcm.alice_native_tts { type plug slave.pcm "default" }\n'
