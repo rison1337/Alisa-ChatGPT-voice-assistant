@@ -115,6 +115,9 @@ def login(config,change=False):
         if native and sys.platform=='win32':
             from .win_browser import import_session
             import_session(profile,candidate,proxy)
+        elif native and sys.platform=='darwin':
+            from .mac_browser import import_session
+            import_session(profile,candidate,proxy)
         else:
             result=subprocess.run(argv,capture_output=True,timeout=120,**({'env':environment} if environment is not None else {}))
             if result.returncode:raise RuntimeError('Вход ещё не подтверждён. Убедитесь, что ChatGPT открыт после входа, и повторите. Прежняя сессия сохранена.')
@@ -128,7 +131,7 @@ def login(config,change=False):
         ui.note('Вход сохранён. Проверку голоса можно запустить через verify.','green')
     finally:
         candidate.unlink(missing_ok=True)
-        if native and sys.platform=='win32' and not tunnel:
+        if native and sys.platform in ('win32','darwin') and not tunnel:
             close_profile(profile)
         if tunnel:
             try:close_profile(profile)

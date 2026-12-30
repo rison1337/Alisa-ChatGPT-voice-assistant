@@ -4,7 +4,7 @@ from . import doctor,network,runtime,autostart,accounts,vpn
 from . import ui,ssh_setup,dependencies
 from . import __version__,updates
 from .firmware import apply_model,supports_lighting,LIGHTING_UNAVAILABLE
-if sys.platform=='win32':MODES=('native',)
+if sys.platform in ('win32','darwin'):MODES=('native',)
 
 NAMES={'native':'Нативный — обработка на колонке, ПК после установки не нужен',
        'bridge':'Мост — браузер ChatGPT на Linux-ПК, колонка передаёт звук'}
@@ -24,7 +24,7 @@ def show_storage(value):
 
 def installation_help():
     ui.note('Мастер установки','bold')
-    for line in [('1. Нативный режим: обработка на колонке.' if sys.platform=='win32' else '1. Выберите нативный режим или браузерный мост.'),
+    for line in [('1. Нативный режим: обработка на колонке.' if sys.platform!='linux' else '1. Выберите нативный режим или браузерный мост.'),
       ('2. Введите IP, порт и выберите вход по паролю или существующим ключом.' if sys.platform=='win32' else '2. Введите IP, порт и пароль. После проверки сохранится SSH-ключ.'),
       '3. Мастер проверит модель, прошивку и компоненты.',
       '4. Мастер по очереди предложит VPN, автозапуск, фразы и подсветку.',
@@ -250,6 +250,8 @@ def wizard(config):
     if ssh_missing:
         if sys.platform=='win32':
             raise RuntimeError('Повреждены библиотеки Windows-пакета. Повторно запустите START-WINDOWS.cmd.')
+        elif sys.platform=='darwin':
+            dependencies.install('native',missing=ssh_missing)
         elif yes('Установить OpenSSH-клиент через менеджер пакетов?',True):
             dependencies.install('native',missing=ssh_missing)
     while True:
@@ -260,7 +262,7 @@ def wizard(config):
     report=doctor.inspect(config)
     if report['host_missing']:
         print('Нужны компоненты ПК:',', '.join(report['host_missing']))
-        if sys.platform=='win32' or yes('Установить пакеты через системный менеджер?'):
+        if sys.platform in ('win32','darwin') or yes('Установить пакеты через системный менеджер?'):
             dependencies.install(config['mode'],missing=report['host_missing'])
     report=doctor.inspect(config) if report['host_missing'] else report
     show(report);doctor.require(config,report=report,warn=False)

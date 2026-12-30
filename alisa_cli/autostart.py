@@ -50,7 +50,9 @@ def set_enabled(config,enabled):
             set_enabled(other,False);save(other)
     if config['mode']=='native':station_flag(config,'native-autostart',enabled)
     else:
-        if sys.platform!='linux':raise RuntimeError('Автозапуск Windows будет проверен отдельным этапом')
+        if sys.platform!='linux':
+            platform_name='macOS' if sys.platform=='darwin' else 'Windows'
+            raise RuntimeError(f'Автозапуск {platform_name} будет проверен отдельным этапом')
         path=Path.home()/'.config/systemd/user/alisa-voice-bridge.service'
         write_private(path,unit_text(config).encode())
         subprocess.run(['systemctl','--user','daemon-reload'],check=True,capture_output=True)

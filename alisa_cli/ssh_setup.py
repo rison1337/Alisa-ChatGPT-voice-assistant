@@ -75,8 +75,10 @@ def trust_host(config,confirm):
 def password_channel(password):
     """OpenSSH askpass helper retrieves the password over a private socket."""
     if not password or '\n' in password or '\r' in password or '\x00' in password:raise ValueError('Некорректный пароль SSH')
-    if sys.platform!='linux':raise RuntimeError('Вход по паролю в этой сборке проверяется на Linux')
-    with tempfile.TemporaryDirectory(prefix='alisa-ssh-') as folder:
+    if sys.platform not in ('linux','darwin'):raise RuntimeError('Вход по паролю в этой сборке проверяется на Linux и macOS')
+    # macOS sun_path is capped at 104 bytes; keep the socket path short when TMPDIR is deep.
+    base='/tmp' if sys.platform=='darwin' and len(tempfile.gettempdir())>60 else None
+    with tempfile.TemporaryDirectory(prefix='alisa-ssh-',dir=base) as folder:
         path=Path(folder)/'askpass.sock';helper=Path(folder)/'askpass'
         code="import os,socket; s=socket.socket(socket.AF_UNIX); s.connect(os.environ['ALISA_ASKPASS_SOCKET']); s.sendall(b'password\\n'); data=b''\nwhile not data.endswith(b'\\n'):\n chunk=s.recv(65536)\n if not chunk: raise SystemExit(1)\n data+=chunk\nos.write(1,data); s.close()"
         helper.write_text('#!/bin/sh\nexec '+shlex.quote(sys.executable)+' -c '+shlex.quote(code)+'\n');helper.chmod(0o700)

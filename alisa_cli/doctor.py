@@ -29,6 +29,9 @@ def inspect(config):
     if sys.platform=='win32':
         from .windows import missing as windows_missing
         missing=windows_missing()
+    elif sys.platform=='darwin':
+        from .mac_browser import missing as mac_missing
+        missing=mac_missing(require_browser=not saved_login)
     else:
         missing=['ssh'] if not shutil.which('ssh') else []
         if not saved_login:
@@ -37,7 +40,9 @@ def inspect(config):
     if not native:
         for tool in ['pactl','pacat','paplay']:
             if not shutil.which(tool):missing.append(tool)
-        if sys.platform!='linux':missing.append('Windows audio backend (следующий этап)')
+        if sys.platform!='linux':
+            platform_name='macOS' if sys.platform=='darwin' else 'Windows'
+            missing.append(f'{platform_name} audio backend (следующий этап)')
         if not missing:
             if subprocess.run(['pactl','info'],capture_output=True).returncode:missing.append('работающий PipeWire/PulseAudio')
     available=None

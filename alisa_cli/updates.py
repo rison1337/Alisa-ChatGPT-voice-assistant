@@ -213,7 +213,7 @@ def mode_plan():
     plans = []
     modes=('native',) if os.environ.get('ALISA_NATIVE_DEVICE') is not None else ('native','bridge')
     for mode in modes:
-        if mode == 'bridge' and sys.platform == 'win32':
+        if mode == 'bridge' and sys.platform != 'linux':
             continue
         config = load(mode)
         if not config.get('installed'):
