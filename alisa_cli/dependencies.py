@@ -42,6 +42,11 @@ def install(mode,missing=None):
         problems=windows_missing()
         if problems:raise RuntimeError('Установите Google Chrome или Microsoft Edge; библиотеки SSH входят в Windows-пакет. Не хватает: '+', '.join(problems))
         return
+    if sys.platform=='darwin':
+        from .mac_browser import missing as mac_missing
+        problems=mac_missing()
+        if problems:raise RuntimeError('Установите Google Chrome, Chromium, Brave или Microsoft Edge; OpenSSH входит в macOS. Не хватает: '+', '.join(problems))
+        return
     argv=command(mode,missing=missing)
     print('Установка компонентов:',shlex.join(argv),flush=True)
     try:subprocess.run(argv,check=True)

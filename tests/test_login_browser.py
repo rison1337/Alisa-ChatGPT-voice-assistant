@@ -32,20 +32,20 @@ class OwnerBrowser(unittest.TestCase):
 
  def test_flattened_chromium_argv_is_identified_by_its_profile_lock(self):
   with tempfile.TemporaryDirectory() as folder:
-   root=Path(folder);profile=root/'profile with spaces';profile.mkdir();(profile/'SingletonLock').symlink_to('owner-host-42')
+   root=Path(folder).resolve();profile=root/'profile with spaces';profile.mkdir();(profile/'SingletonLock').symlink_to('owner-host-42')
    process=root/'proc/42';process.mkdir(parents=True);executable=root/'chromium';executable.touch();(process/'exe').symlink_to(executable)
    (process/'cmdline').write_bytes(('chromium --user-data-dir='+str(profile)+' --no-first-run\0').encode())
-   with patch.object(login_browser,'PROC',root/'proc'):self.assertEqual(login_browser.profile_pid(profile),42)
+   with patch.object(login_browser.sys,'platform','linux'),patch.object(login_browser,'PROC',root/'proc'):self.assertEqual(login_browser.profile_pid(profile),42)
    (process/'cmdline').write_bytes(b'chromium --user-data-dir=/some/other/profile\0')
-   with patch.object(login_browser,'PROC',root/'proc'):self.assertIsNone(login_browser.profile_pid(profile))
+   with patch.object(login_browser.sys,'platform','linux'),patch.object(login_browser,'PROC',root/'proc'):self.assertIsNone(login_browser.profile_pid(profile))
 
  def test_close_signals_only_the_selected_profile_owner(self):
-  with patch.object(login_browser,'profile_pid',side_effect=[42,None]),patch.object(login_browser.os,'kill') as kill:
+  with patch.object(login_browser.sys,'platform','linux'),patch.object(login_browser,'profile_pid',side_effect=[42,None]),patch.object(login_browser.os,'kill') as kill:
    login_browser.close_profile(Path('/test/dedicated'))
   kill.assert_called_once_with(42,signal.SIGTERM)
 
  def test_visible_login_has_no_debugging_or_automation_flags(self):
-  with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{'DISPLAY':':1'}),patch.object(login_browser,'profile_pid',return_value=None),patch.object(login_browser.shutil,'which',return_value='/usr/bin/chromium'),patch.object(login_browser.time,'sleep'),patch.object(login_browser.subprocess,'Popen') as launch:
+  with tempfile.TemporaryDirectory() as folder,patch.object(login_browser.sys,'platform','linux'),patch.dict(os.environ,{'DISPLAY':':1'}),patch.object(login_browser,'profile_pid',return_value=None),patch.object(login_browser.shutil,'which',return_value='/usr/bin/chromium'),patch.object(login_browser.time,'sleep'),patch.object(login_browser.subprocess,'Popen') as launch:
    launch.return_value.poll.return_value=None
    login_browser.open_window(Path(folder)/'browser','socks5://127.0.0.1:32123')
    argv=launch.call_args.args[0]
@@ -57,7 +57,7 @@ class OwnerBrowser(unittest.TestCase):
   with tempfile.TemporaryDirectory() as folder:
    root=Path(folder);destination=root/'native/session.json';destination.parent.mkdir();destination.write_text('{"saved":"previous"}')
    config=state.defaults('native');config['host']='192.0.2.44'
-   with patch.object(accounts,'HOME',root),patch.object(accounts,'open_window'),patch.object(ui,'note'),patch.object(ui,'wait_until',side_effect=ui.Back),patch.object(accounts,'close_profile') as close,patch.object(accounts.subprocess,'run') as run,patch.object(accounts,'Station') as station:
+   with patch.object(accounts.sys,'platform','linux'),patch.object(accounts,'HOME',root),patch.object(accounts,'open_window'),patch.object(ui,'note'),patch.object(ui,'wait_until',side_effect=ui.Back),patch.object(accounts,'close_profile') as close,patch.object(accounts.subprocess,'run') as run,patch.object(accounts,'Station') as station:
     with self.assertRaises(ui.Back):accounts.login(config)
    self.assertEqual(destination.read_text(),'{"saved":"previous"}');run.assert_not_called();station.assert_not_called();close.assert_not_called()
 
@@ -69,7 +69,7 @@ class OwnerBrowser(unittest.TestCase):
     events.append('import');self.assertNotIn('--interactive',argv)
     Path(argv[argv.index('--out')+1]).write_text('{"fake":"candidate"}')
     return subprocess.CompletedProcess(argv,0,stdout=b'',stderr=b'')
-   with patch.object(accounts,'HOME',root),patch.object(accounts,'open_window',side_effect=lambda *a:events.append('browser')),patch.object(accounts,'close_profile',side_effect=lambda *a:events.append('closed')),patch.object(ui,'note'),patch.object(ui,'wait_until',side_effect=lambda *a:events.append('detected')),patch.object(ui,'confirm') as confirm,patch.object(accounts.subprocess,'run',side_effect=imported),patch.object(accounts,'install_session',side_effect=lambda *a:events.append('validated')):
+   with patch.object(accounts.sys,'platform','linux'),patch.object(accounts,'HOME',root),patch.object(accounts,'open_window',side_effect=lambda *a:events.append('browser')),patch.object(accounts,'close_profile',side_effect=lambda *a:events.append('closed')),patch.object(ui,'note'),patch.object(ui,'wait_until',side_effect=lambda *a:events.append('detected')),patch.object(ui,'confirm') as confirm,patch.object(accounts.subprocess,'run',side_effect=imported),patch.object(accounts,'install_session',side_effect=lambda *a:events.append('validated')):
     accounts.login(config)
    self.assertEqual(events,['browser','detected','closed','import','validated']);confirm.assert_not_called()
    self.assertFalse(list((root/'native').glob('.login-candidate-*')))

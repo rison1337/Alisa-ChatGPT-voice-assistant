@@ -42,7 +42,9 @@ def status(config):
             check_result(r)
             if not isinstance(result.get('phase'),str):raise PublicError('station_reply_invalid')
         return {'mode':'native',**result}
-    if sys.platform!='linux':return {'mode':'bridge','phase':'unsupported','error':'Windows ещё не проверена'}
+    if sys.platform!='linux':
+        platform_name='macOS' if sys.platform=='darwin' else 'Windows'
+        return {'mode':'bridge','phase':'unsupported','error':f'{platform_name} ещё не проверена'}
     r=bridge_command(config,'status')
     try:result=json.loads(r.stdout)
     except ValueError:result={'phase':'stopped'}
@@ -191,7 +193,9 @@ def start(config,foreground=False):
             if result.get('agent_connected'):return result
             time.sleep(.5)
         raise RuntimeError('Нативный режим не запустился; штатная Алиса должна восстановиться автоматически')
-    if sys.platform!='linux':raise RuntimeError('Браузерный мост Windows — следующий этап, текущая версия работает в Linux')
+    if sys.platform!='linux':
+        platform_name='macOS' if sys.platform=='darwin' else 'Windows'
+        raise RuntimeError(f'Браузерный мост {platform_name} — следующий этап, текущая версия работает в Linux')
     if s.run('test -f /tmp/alisa-standalone/monitor.pid',check=False).returncode==0:
         raise RuntimeError('Сначала остановите нативный режим: alisa native stop')
     apply_settings(config);env,host=bridge_env(config)

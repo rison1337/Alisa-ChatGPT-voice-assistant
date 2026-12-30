@@ -5,6 +5,7 @@ only its private profile; the user's regular Chrome/Edge is never terminated.
 """
 import base64,contextlib,ctypes,json,os,re,subprocess,time,urllib.parse
 from pathlib import Path
+from .login_browser import session_cookies
 from .windows import browser,browser_user_agent,private_directory,process_options
 
 _processes={}
@@ -128,33 +129,6 @@ class CDP:
                 return response.get('result',{})
         raise RuntimeError('Браузер не ответил на проверку входа.')
     def close(self):self.socket.close()
-
-def session_cookies(cookies):
-    """Keep chunked auth cookies from one domain/path instead of mixing them."""
-    prefixes=('__Secure-next-auth.session-token','__Secure-authjs.session-token')
-    groups={};allowed={}
-    valid=[c for c in cookies if c.get('domain','').lower() in ('chatgpt.com','.chatgpt.com') and c.get('path','/')=='/' and c.get('value')]
-    # The canonical site domain wins over older host-only auxiliary cookies.
-    for cookie in sorted(valid,key=lambda c:c['domain'].startswith('.')):
-        name=cookie['name']
-        if name in ('oai-did','cf_clearance'):allowed[name]=cookie['value']
-        for prefix in prefixes:
-            if name==prefix or re.fullmatch(re.escape(prefix)+r'\.(0|[1-9][0-9]*)',name):
-                groups.setdefault((prefix,cookie['domain'].lower()),{})[name]=cookie['value']
-    for prefix in prefixes:
-        candidates=[]
-        for (family,domain),values in groups.items():
-            if family!=prefix:continue
-            if prefix in values:
-                if len(values)!=1:continue
-            else:
-                indices=sorted(int(name.rsplit('.',1)[1]) for name in values)
-                if indices!=list(range(len(indices))):continue
-            candidates.append((domain.startswith('.'),values))
-        if candidates:allowed.update(max(candidates,key=lambda item:item[0])[1])
-    if not any('session-token' in name for name in allowed):
-        raise RuntimeError('Нет целостной обновляемой сессии. Повторите вход в отдельном окне.')
-    return allowed
 
 def import_session(profile,destination,proxy=None):
     from .state import write_private
